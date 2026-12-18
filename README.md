@@ -21,13 +21,13 @@ Show top-level or subcommand help:
 
 ```bash
 cargo run -- --help
-cargo run -- init --help
+cargo run init --help
 ```
 
 Generate a `clipotle.yaml` manifest from a directory of photos and/or video clips:
 
 ```bash
-cargo run -- init ./media
+cargo run init ./media
 ```
 
 Options for `init`:
@@ -43,11 +43,24 @@ Options for `init`:
 Validate a manifest and environment before rendering:
 
 ```bash
-cargo run -- doctor                 # defaults to ./clipotle.yaml
-cargo run -- doctor path/to/proj.yaml
+cargo run doctor                 # defaults to ./clipotle.yaml
+cargo run doctor path/to/proj.yaml
 ```
 
 `doctor` verifies `ffmpeg` and `ffprobe` versions (including `drawtext` filter support), checks that the YAML manifest exists and passes schema validation, verifies that all enabled clip sources (and optional background audio track) are readable, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
+
+Render a fast layout/timing preview without decoding real photos or videos:
+
+```bash
+cargo run render --preview     # defaults to ./clipotle.yaml -> out/video.preview.mp4
+cargo run render path/to/proj.yaml --preview --open
+```
+
+Options for `render`:
+
+- `--preview`: generate a `<stem>.preview.<ext>` video using numbered placeholder rectangles (`#1 / N`) with your real text overlays, cardinal positions, durations, transitions (`cut` / `crossfade`), and optional background audio.
+- `--open`: open the rendered video in the default system player when finished.
+- `-j, --jobs <N>`: number of parallel worker jobs for Stage 1 rendering.
 
 ## Running Tests
 

@@ -11,3 +11,16 @@
 - [x] Add unit and integration tests for CLI validation, manifest serialization/validation, and `init` behavior
 - [x] Document build, usage, CLI flags, and test instructions in `README.md`
 - [x] Implement `clipotle doctor [manifest]` command (YAML validation, clip/dir readability, output writability, clip count, `ffmpeg`/`ffprobe` versions) with integration tests
+
+## Milestone 2: `render` Pipeline & `--preview` Mode
+
+- [x] Create dedicated feature branch (`feat/render-pipeline`)
+- [x] Implement per-clip config resolution (deep-merge `defaults` + shorthands) and `{placeholder}` template interpolation (`_index`, `_total`, `_filename`, `_stem`, `_type`, `date_format`, empty-line stripping)
+- [x] Implement `drawtext` helper (3x3 cardinal grid positioning with `margin`, font/fontfile resolution, and safe multiline text file rendering)
+- [x] Implement Stage 1 `--preview` mode: render synthetic colored placeholder rectangles with centered clip number (`#1`, `#2`, ...) plus real text overlays, durations, and transitions into `<stem>.preview.mp4`
+- [x] Implement Stage 2 assembly (`concat -c copy` for hard cuts, chunked `xfade`/`acrossfade` for crossfades, `project.text` persistent overlay, and optional `project.audio` with volume/fade-out)
+- [x] Wire `clipotle render [manifest] [--preview] [--open] [-j/--jobs <N>]` CLI options and progress output
+- [x] Add unit tests (resolution, templates, positioning) and end-to-end FFmpeg integration tests for `--preview`
+- [x] Document `render --preview` workflow and flags in `README.md`
+- [ ] Implement Stage 1 real photo and video rendering (`fit` modes `crop` / `blur-pillarbox` / `pad`, Ken Burns `zoompan`, video `trim_start`/duration, audio `none` / `keep` / `duck`, parallel execution with `rayon`, and hash-based segment cache)
+- [ ] Add end-to-end integration tests for real photo/video rendering and update `README.md`

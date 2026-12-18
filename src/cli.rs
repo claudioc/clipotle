@@ -24,7 +24,7 @@ pub enum Commands {
     /// Validate a clipotle.yaml manifest, paths, permissions, and external tools.
     Doctor(DoctorArgs),
 
-    /// Render a video from a clipotle.yaml project manifest (not yet implemented).
+    /// Render a video from a clipotle.yaml project manifest.
     Render(RenderArgs),
 }
 
@@ -82,4 +82,17 @@ pub struct RenderArgs {
     /// Path to the clipotle.yaml manifest file.
     #[arg(default_value = "clipotle.yaml")]
     pub manifest: PathBuf,
+
+    /// Render a fast placeholder preview (`*.preview.mp4`) with numbered rectangles
+    /// instead of decoding real photos/videos.
+    #[arg(long)]
+    pub preview: bool,
+
+    /// Open the rendered video in the default system player when finished.
+    #[arg(long)]
+    pub open: bool,
+
+    /// Number of parallel worker jobs for Stage 1 rendering.
+    #[arg(short = 'j', long, value_name = "N")]
+    pub jobs: Option<NonZeroUsize>,
 }
