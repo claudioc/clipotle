@@ -1,9 +1,10 @@
 use crate::cli::DoctorArgs;
 use crate::manifest::{Manifest, TextOverride, VideoEncoder};
+use crate::media::classify_media;
 use crate::render::resolve_video_encoder;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -251,12 +252,35 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
         }
     };
 
-    // 4. Check source directories and clip files readability.
-    match check_sources(&manifest, &manifest_dir) {
-        Ok((active, skipped)) => rep.ok(
-            "sources",
-            format!("Source files readable: {active} clip(s) to process ({skipped} skipped)."),
-        ),
+    // 4. Check source directory, clip files readability, and untracked orphan files.
+    let source_dir = resolve_path(&manifest_dir, &manifest.project.source_dir);
+    match check_sources(&manifest, &manifest_dir, &source_dir) {
+        Ok((active, skipped)) => {
+            rep.ok(
+                "sources",
+                format!("Source files readable: {active} clip(s) to process ({skipped} skipped)."),
+            );
+            if let Ok(orphans) = find_orphan_files(&manifest, &source_dir)
+                && !orphans.is_empty()
+            {
+                let sample: Vec<&str> = orphans.iter().take(5).map(String::as_str).collect();
+                let extra = if orphans.len() > 5 {
+                    format!(", ... (+{} more)", orphans.len() - 5)
+                } else {
+                    String::new()
+                };
+                rep.warn(
+                    "orphan_files",
+                    format!(
+                        "{} untracked media file(s) in '{}' ({}{}); run `clipotle update` to add them.",
+                        orphans.len(),
+                        manifest.project.source_dir,
+                        sample.join(", "),
+                        extra
+                    ),
+                );
+            }
+        }
         Err(err) => rep.fail("sources", err.to_string()),
     }
 
@@ -291,12 +315,35 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
     rep.finish(true)
 }
 
-/// Verifies that all non-skipped clip sources, their parent directories, and any configured
-/// project audio track are readable. Returns `(active_clips, skipped_clips)`.
-fn check_sources(manifest: &Manifest, manifest_dir: &Path) -> Result<(usize, usize)> {
+/// Verifies that `source_dir`, all non-skipped clip files, and any configured project audio
+/// track are readable. Returns `(active_clips, skipped_clips)`.
+fn check_sources(
+    manifest: &Manifest,
+    manifest_dir: &Path,
+    source_dir: &Path,
+) -> Result<(usize, usize)> {
+    if !source_dir.exists() {
+        bail!(
+            "source directory '{}' ('{}') does not exist",
+            manifest.project.source_dir,
+            source_dir.display()
+        );
+    }
+    if !source_dir.is_dir() {
+        bail!(
+            "source directory '{}' ('{}') is not a directory",
+            manifest.project.source_dir,
+            source_dir.display()
+        );
+    }
+    fs::read_dir(source_dir).with_context(|| {
+        format!("source directory '{}' is not readable", source_dir.display())
+    })?;
+
     let mut active_clips = 0usize;
     let mut skipped_clips = 0usize;
     let mut checked_dirs: BTreeSet<PathBuf> = BTreeSet::new();
+    checked_dirs.insert(source_dir.to_path_buf());
 
     for (idx, clip) in manifest.clips.iter().enumerate() {
         if clip.is_skipped() {
@@ -305,7 +352,7 @@ fn check_sources(manifest: &Manifest, manifest_dir: &Path) -> Result<(usize, usi
         }
         active_clips += 1;
 
-        let clip_path = resolve_path(manifest_dir, &clip.src);
+        let clip_path = resolve_path(source_dir, &clip.file);
         if let Some(parent) = clip_path.parent()
             && checked_dirs.insert(parent.to_path_buf())
         {
@@ -315,8 +362,8 @@ fn check_sources(manifest: &Manifest, manifest_dir: &Path) -> Result<(usize, usi
         }
         File::open(&clip_path).with_context(|| {
             format!(
-                "clip[{idx}] source '{}' ('{}') is not readable",
-                clip.src,
+                "clip[{idx}] file '{}' ('{}') is not readable",
+                clip.file,
                 clip_path.display()
             )
         })?;
@@ -338,6 +385,50 @@ fn check_sources(manifest: &Manifest, manifest_dir: &Path) -> Result<(usize, usi
     }
 
     Ok((active_clips, skipped_clips))
+}
+
+/// Scans `source_dir` (non-recursively) for supported media files not referenced by any entry
+/// in `manifest.clips` (active or skipped).
+fn find_orphan_files(manifest: &Manifest, source_dir: &Path) -> Result<Vec<String>> {
+    let mut tracked_names: HashSet<String> = HashSet::new();
+    let mut tracked_canon: HashSet<PathBuf> = HashSet::new();
+
+    for clip in &manifest.clips {
+        let normalized = clip.file.replace('\\', "/");
+        let trimmed = normalized.strip_prefix("./").unwrap_or(&normalized);
+        tracked_names.insert(trimmed.to_string());
+        let resolved = resolve_path(source_dir, &clip.file);
+        if let Ok(canon) = fs::canonicalize(&resolved) {
+            tracked_canon.insert(canon);
+        }
+    }
+
+    let mut orphans = Vec::new();
+    for entry in fs::read_dir(source_dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') || classify_media(&path).is_none() {
+            continue;
+        }
+
+        let is_tracked = tracked_names.contains(name)
+            || fs::canonicalize(&path)
+                .map(|c| tracked_canon.contains(&c))
+                .unwrap_or(false);
+
+        if !is_tracked {
+            orphans.push(name.to_string());
+        }
+    }
+
+    orphans.sort();
+    Ok(orphans)
 }
 
 /// Resolves the directory containing the manifest file as an absolute path.

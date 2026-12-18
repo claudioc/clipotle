@@ -38,7 +38,23 @@ Options for `init`:
 - `--last <N>`: keep only the `N` most recent clips, still ordered chronologically (must be >= 1; conflicts with `--first`).
 - `-f, --force`: overwrite the target manifest if it already exists (without `--force`, `init` aborts to protect manual edits).
 
-`init` scans supported image (`jpg`, `jpeg`, `png`, `webp`, `heic`, `heif`, `tif`, `tiff`) and video (`mp4`, `mov`, `m4v`, `mkv`, `avi`, `webm`) files in parallel, extracts EXIF / `ffprobe` metadata (falling back to file modification time), sorts clips chronologically, and writes relative `src` paths.
+`init` scans supported image (`jpg`, `jpeg`, `png`, `webp`, `heic`, `heif`, `tif`, `tiff`) and video (`mp4`, `mov`, `m4v`, `mkv`, `avi`, `webm`) files in parallel, extracts EXIF / `ffprobe` metadata (falling back to file modification time), sorts clips chronologically, sets `project.source_dir`, writes relative `file` names, and stamps `_added_on` (`init (YYYY-MM-DD)`).
+
+Synchronize an existing `clipotle.yaml` with new or removed files in `project.source_dir` without overwriting existing clip metadata or overrides:
+
+```bash
+cargo run update                 # defaults to ./clipotle.yaml
+cargo run update --dry-run       # preview added/missing clips without writing
+cargo run update --append        # append new clips at the end instead of chronological order
+cargo run update --prune         # remove clips whose files are missing on disk
+```
+
+Options for `update`:
+
+- `-m, --media-type <all|photo|video>`: filter which media types to include when scanning for new clips (default: `all`).
+- `--append`: append newly discovered clips at the end instead of inserting them chronologically.
+- `--prune`: remove clips whose source files are missing from disk (without `--prune`, missing files trigger a warning and remain in the manifest).
+- `--dry-run`: print a summary of added, missing, or pruned clips without modifying the manifest file.
 
 Validate a manifest and environment before rendering:
 
@@ -48,7 +64,7 @@ cargo run doctor path/to/proj.yaml
 cargo run doctor --json          # structured JSON output for scripts / AI agents
 ```
 
-`doctor` verifies `ffmpeg` and `ffprobe` versions (including `drawtext` filter support and available H.264 encoders such as `libx264` / `h264_videotoolbox`), checks that the YAML manifest exists and passes schema validation, verifies that all enabled clip sources (and optional background audio track) are readable, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
+`doctor` verifies `ffmpeg` and `ffprobe` versions (including `drawtext` filter support and available H.264 encoders such as `libx264` / `h264_videotoolbox`), checks that the YAML manifest exists and passes schema validation, verifies that `project.source_dir`, all non-skipped clip files (and optional background audio track) are readable, warns about any untracked orphan media files in `project.source_dir`, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
 
 Render a video (or a fast placeholder preview) from a manifest:
 

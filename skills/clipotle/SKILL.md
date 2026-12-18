@@ -25,6 +25,10 @@ Follow this interactive loop step by step:
    clipotle init <input_dir> [-o clipotle.yaml] [-m all|photo|video] [--first N | --last N] [--force]
    ```
    Never pass `--force` without user confirmation if the manifest already exists.
+   To add new media files to an existing project without losing manual edits, run:
+   ```bash
+   clipotle update [clipotle.yaml] [--append] [--prune] [--dry-run] [-m all|photo|video]
+   ```
 
 3. **Customize `clipotle.yaml`**
    Edit the generated manifest to apply the user's preferences. If you ever need the exact machine-readable schema for every field and enum, run:
@@ -54,6 +58,7 @@ Follow this interactive loop step by step:
 version: 1
 project:
   output: out/video.mp4
+  source_dir: media           # directory containing clips (relative to clipotle.yaml or absolute)
   encoding:
     resolution: '1920x1080'   # <width>x<height>
     fps: 30
@@ -101,7 +106,7 @@ defaults:
     # boxed: true  OR  box: { color: "#00000080", padding: 12 }  (never both)
 
 clips:
-  - src: media/IMG_0001.jpg
+  - file: IMG_0001.jpg        # path relative to project.source_dir
     skip: true                # omit clip without deleting entry
     duration: 4.0             # per-clip override
     trim_start: 1.5           # video start offset in seconds
@@ -110,6 +115,7 @@ clips:
     audio: keep
     text: "Custom {_location}" # shorthand for { enabled: true, template: "..." }, or `false` to disable
     meta:
+      _added_on: "init (2026-04-10)"
       _date_taken: "2026-04-10"
       day: "1"                # user variable (no leading `_`)
 ```
@@ -118,7 +124,7 @@ clips:
 
 - **Leading `_` in `meta` is reserved for `clipotle`:**
   - `project.meta` forbids any key starting with `_`.
-  - `clips[].meta` allows leading `_` only for known auto-extracted keys: `_date_taken`, `_location`, `_caption`, `_camera`, `_duration`.
+  - `clips[].meta` allows leading `_` only for known auto-extracted keys: `_date_taken`, `_location`, `_caption`, `_camera`, `_duration`, `_added_on`.
   - Built-in read-only placeholders available in templates: `{_index}`, `{_total}`, `{_filename}`, `{_stem}`, `{_type}`.
 - **`boxed` vs `box`:** never set both `boxed` and `box` on the same `text` block.
 - **Empty placeholder lines:** lines whose placeholders all resolve to empty are stripped automatically.

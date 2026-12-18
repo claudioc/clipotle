@@ -88,6 +88,7 @@ pub fn resolve_render_plan(manifest: &Manifest, manifest_dir: &Path) -> Result<R
     manifest.validate()?;
 
     let (width, height) = parse_resolution(&manifest.project.encoding.resolution)?;
+    let source_dir = resolve_path(manifest_dir, &manifest.project.source_dir);
     let output_path = resolve_path(manifest_dir, &manifest.project.output);
 
     let active_clips: Vec<&ClipEntry> = manifest
@@ -127,7 +128,7 @@ pub fn resolve_render_plan(manifest: &Manifest, manifest_dir: &Path) -> Result<R
     let mut clips = Vec::with_capacity(total);
     for (idx, clip) in active_clips.into_iter().enumerate() {
         let one_based = idx + 1;
-        let src_path = resolve_path(manifest_dir, &clip.src);
+        let src_path = resolve_path(&source_dir, &clip.file);
         let kind = classify_media(&src_path).unwrap_or(MediaKind::Photo);
 
         let duration = clip.duration.unwrap_or(match kind {

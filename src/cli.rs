@@ -23,6 +23,9 @@ pub enum Commands {
     /// Scan a media directory and generate a clipotle.yaml project manifest.
     Init(InitArgs),
 
+    /// Sync an existing clipotle.yaml manifest with its project.source_dir.
+    Update(UpdateArgs),
+
     /// Validate a clipotle.yaml manifest, paths, permissions, and external tools.
     Doctor(DoctorArgs),
 
@@ -71,6 +74,30 @@ pub struct InitArgs {
     /// Overwrite the manifest file if it already exists.
     #[arg(short, long)]
     pub force: bool,
+}
+
+/// Arguments for the `update` subcommand.
+#[derive(Debug, Args)]
+pub struct UpdateArgs {
+    /// Path to the clipotle.yaml manifest file.
+    #[arg(default_value = "clipotle.yaml")]
+    pub manifest: PathBuf,
+
+    /// Append newly discovered clips at the end instead of inserting chronologically.
+    #[arg(long)]
+    pub append: bool,
+
+    /// Remove clips whose source files are missing from disk.
+    #[arg(long)]
+    pub prune: bool,
+
+    /// Preview added, missing, or pruned clips without modifying the manifest file.
+    #[arg(long = "dry-run")]
+    pub dry_run: bool,
+
+    /// Filter which media types to include when scanning for new clips.
+    #[arg(short = 'm', long = "media-type", value_enum, default_value_t = MediaFilter::All)]
+    pub media_type: MediaFilter,
 }
 
 /// Arguments for the `doctor` subcommand.

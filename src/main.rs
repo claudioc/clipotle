@@ -4,6 +4,7 @@ use clipotle::doctor::run_doctor;
 use clipotle::init::run_init;
 use clipotle::manifest::Manifest;
 use clipotle::render::run_render;
+use clipotle::update::run_update;
 use std::fs;
 use std::process::ExitCode;
 
@@ -13,6 +14,13 @@ fn main() -> ExitCode {
 
     match cli.command {
         Commands::Init(args) => match run_init(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("Error: {err:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Commands::Update(args) => match run_update(&args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("Error: {err:#}");

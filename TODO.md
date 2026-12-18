@@ -39,3 +39,13 @@
 - [x] Create portable Agent Skill in `skills/clipotle/SKILL.md` for interactive video creation workflows
 - [x] Update `AGENTS.md` to require keeping `skills/clipotle/SKILL.md` in sync with schema/CLI changes
 - [x] Add integration tests for `schema` and `doctor --json` and document them in `README.md`
+
+## Milestone 5: `project.source_dir`, `clips[].file`, `_added_on` & `update` Command
+
+- [x] Refactor manifest schema (`project.source_dir`, `clips[].file`, `_added_on` in allowed auto-extracted meta keys)
+- [x] Add `clipotle update [manifest]` CLI subcommand (`--append`, `--prune`, `--dry-run`, `-m/--media-type`)
+- [x] Update `init` to emit `project.source_dir`, relative `file` names, and `_added_on: init (YYYY-MM-DD)`
+- [x] Implement `clipotle update` (`update (YYYY-MM-DD)`, chronological insertion vs `--append`, missing file warnings vs `--prune`, `--dry-run`, non-destructive preservation)
+- [x] Update `resolve` and add `orphan_files` detection warning to `clipotle doctor`
+- [x] Update existing tests and add `tests/cli_update.rs` integration tests
+- [x] Update `README.md`, `skills/clipotle/SKILL.md`, `AGENTS.md`, local `clipotle.yaml`, bump version to `0.3.0`, and verify tests/release build

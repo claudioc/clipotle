@@ -52,6 +52,7 @@ fn doctor_fails_on_invalid_manifest_schema() {
 version: 1
 project:
   output: out/video.mp4
+  source_dir: media
   encoding:
     resolution: 1920x1080
     fps: 30

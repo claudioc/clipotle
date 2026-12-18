@@ -74,6 +74,7 @@ fn resolve_plan_merges_defaults_shorthands_and_formats_dates() {
 version: 1
 project:
   output: out/japan.mp4
+  source_dir: media
   encoding:
     resolution: 1280x720
     fps: 30
@@ -110,19 +111,19 @@ defaults:
     color: "#FFFFFF"
     margin: 40
 clips:
-  - src: media/IMG_0001.jpg
+  - file: IMG_0001.jpg
     meta:
       _date_taken: "2026-04-10"
-  - src: media/IMG_0002.jpg
+  - file: IMG_0002.jpg
     meta:
       _date_taken: "2026-04-11"
       _location: "Kyoto"
       day: "2"
     ken_burns: false
     text: "{trip} - Day {day} ({_index}/{_total}) in {_location}"
-  - src: media/IMG_0003.jpg
+  - file: IMG_0003.jpg
     skip: true
-  - src: media/VID_0004.mp4
+  - file: VID_0004.mp4
     text: false
 "##;
 
@@ -159,6 +160,7 @@ fn resolve_plan_supports_per_clip_placeholders_in_project_text() {
 version: 1
 project:
   output: out/debug.mp4
+  source_dir: media
   encoding:
     resolution: 640x360
     fps: 24
@@ -186,8 +188,8 @@ defaults:
     color: "#FFFFFF"
     margin: 40
 clips:
-  - src: media/first.jpg
-  - src: media/second.jpg
+  - file: first.jpg
+  - file: second.jpg
 "##;
 
     let manifest: Manifest = serde_yml::from_str(yaml).unwrap();
@@ -219,6 +221,7 @@ fn boxed_and_box_rules_and_color_inversion() {
 version: 1
 project:
   output: out/boxed.mp4
+  source_dir: media
   encoding:
     resolution: 640x360
     fps: 24
@@ -249,13 +252,13 @@ defaults:
     font_size: 36
     boxed: true
 clips:
-  - src: media/1.jpg
-  - src: media/2.jpg
+  - file: 1.jpg
+  - file: 2.jpg
     text:
       box:
         color: "#222222CC"
         padding: 18
-  - src: media/3.jpg
+  - file: 3.jpg
     text:
       boxed: false
 "##;
@@ -306,6 +309,7 @@ fn transition_handles_are_added_to_segment_durations() {
 version: 1
 project:
   output: out/handles.mp4
+  source_dir: media
   encoding:
     resolution: 640x360
     fps: 24
@@ -329,9 +333,9 @@ defaults:
     template: "{_filename}"
     position: SE
 clips:
-  - src: media/1.jpg
-  - src: media/2.jpg
-  - src: media/3.jpg
+  - file: 1.jpg
+  - file: 2.jpg
+  - file: 3.jpg
 "##;
 
     let manifest: Manifest = serde_yml::from_str(yaml).unwrap();
@@ -399,6 +403,7 @@ fn render_real_photos_and_video_with_segment_cache() {
 version: 1
 project:
   output: out/final.mp4
+  source_dir: media
   encoding:
     resolution: 640x360
     fps: 24
@@ -436,15 +441,15 @@ defaults:
     color: "#FFFFFF"
     margin: 20
 clips:
-  - src: media/portrait.jpg
+  - file: portrait.jpg
     meta:
       _date_taken: "2026-04-10"
-  - src: media/landscape.jpg
+  - file: landscape.jpg
     fit: crop
     ken_burns: false
     meta:
       _date_taken: "2026-04-11"
-  - src: media/clip.mp4
+  - file: clip.mp4
     trim_start: 0.5
     fit: pad
     meta:
@@ -537,6 +542,7 @@ fn render_preview_generates_valid_mp4_for_crossfades_and_hard_cuts() {
 version: 1
 project:
   output: out/trip.mp4
+  source_dir: media
   encoding:
     resolution: 640x360
     fps: 24
@@ -574,15 +580,15 @@ defaults:
     color: "#FFFFFF"
     margin: 20
 clips:
-  - src: media/1.jpg
+  - file: 1.jpg
     meta:
       _date_taken: "2026-04-10"
       _location: "Tokyo"
-  - src: media/2.jpg
+  - file: 2.jpg
     meta:
       _date_taken: "2026-04-11"
     text: "Custom: {_filename}"
-  - src: media/3.jpg
+  - file: 3.jpg
     text: false
 "##;
     let cf_manifest = tmp.path().join("crossfade.yaml");

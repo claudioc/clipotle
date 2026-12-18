@@ -13,6 +13,7 @@ pub const ALLOWED_AUTO_META_KEYS: &[&str] = &[
     "_caption",
     "_camera",
     "_duration",
+    "_added_on",
 ];
 
 /// Top-level representation of `clipotle.yaml` (see ADR-0002).
@@ -28,6 +29,7 @@ pub struct Manifest {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct ProjectConfig {
     pub output: String,
+    pub source_dir: String,
     #[serde(default)]
     pub encoding: EncodingConfig,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -363,7 +365,7 @@ pub enum TextOverride {
 /// Single media entry in `clips`, with optional metadata and per-clip overrides.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct ClipEntry {
-    pub src: String,
+    pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip: Option<bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -398,12 +400,13 @@ impl Manifest {
         Ok(serde_json::to_string_pretty(&schema)?)
     }
 
-    /// Creates a starter manifest with sensible defaults and the given list of clips.
-    pub fn with_defaults(clips: Vec<ClipEntry>) -> Self {
+    /// Creates a starter manifest with sensible defaults and the given source directory and clips.
+    pub fn with_defaults(source_dir: String, clips: Vec<ClipEntry>) -> Self {
         Self {
             version: MANIFEST_VERSION,
             project: ProjectConfig {
                 output: "out/video.mp4".to_string(),
+                source_dir,
                 encoding: EncodingConfig::default(),
                 meta: BTreeMap::new(),
                 text: None,
@@ -455,6 +458,10 @@ impl Manifest {
             );
         }
 
+        if self.project.source_dir.trim().is_empty() {
+            bail!("project.source_dir must not be empty");
+        }
+
         validate_resolution(&self.project.encoding.resolution)?;
 
         if self.project.encoding.fps == 0 {
@@ -491,8 +498,8 @@ impl Manifest {
 
         // In `clips[].meta`, only known auto-extracted metadata keys may start with `_`.
         for (idx, clip) in self.clips.iter().enumerate() {
-            if clip.src.trim().is_empty() {
-                bail!("clips[{idx}].src must not be empty");
+            if clip.file.trim().is_empty() {
+                bail!("clips[{idx}].file must not be empty");
             }
             if let Some(duration) = clip.duration
                 && duration <= 0.0
@@ -508,13 +515,13 @@ impl Manifest {
                 && patch.boxed.is_some()
                 && patch.box_cfg.is_some()
             {
-                bail!("clips[{idx}].text ({}) cannot specify both 'boxed' and 'box'", clip.src);
+                bail!("clips[{idx}].text ({}) cannot specify both 'boxed' and 'box'", clip.file);
             }
             for key in clip.meta.keys() {
                 if key.starts_with('_') && !ALLOWED_AUTO_META_KEYS.contains(&key.as_str()) {
                     bail!(
                         "invalid key '{key}' in clips[{idx}].meta ({}): keys starting with '_' are reserved for clipotle (allowed auto-extracted keys: {})",
-                        clip.src,
+                        clip.file,
                         ALLOWED_AUTO_META_KEYS.join(", ")
                     );
                 }

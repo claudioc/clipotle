@@ -13,15 +13,16 @@ Before making architectural changes, read the ADRs in `docs/adr/`:
 
 ## Repository Layout
 
-- `src/cli.rs`: `clap` CLI definitions and argument validation (`init`, `doctor`, `render`).
+- `src/cli.rs`: `clap` CLI definitions and argument validation (`init`, `update`, `doctor`, `render`, `schema`).
 - `src/manifest.rs`: Typed `clipotle.yaml` schema (`serde`) and semantic validation.
 - `src/media.rs`: Parallel media discovery and EXIF/`ffprobe` metadata extraction (`rayon`).
 - `src/init.rs`: `clipotle init` manifest generation and inline enum comments.
-- `src/doctor.rs`: Environment, manifest, file readability, font (`fc-match`), and output writability diagnostics.
+- `src/update.rs`: `clipotle update` incremental manifest synchronization (`--append`, `--prune`, `--dry-run`).
+- `src/doctor.rs`: Environment, manifest, file readability, orphan file detection, font (`fc-match`), and output writability diagnostics.
 - `src/resolve.rs`: Deep-merge of `defaults` + per-clip overrides, `{placeholder}` interpolation, and transition handle calculation.
 - `src/render/`: Two-stage FFmpeg pipeline (`stage1.rs`, `cache.rs`, `drawtext.rs`, `progress.rs`, `mod.rs`).
 - `skills/clipotle/SKILL.md`: Portable Agent Skill guiding AI agents to interactively build and render `clipotle.yaml` projects.
-- `tests/`: Integration tests (`cli_init.rs`, `cli_doctor.rs`, `cli_render_preview.rs`).
+- `tests/`: Integration tests (`cli_init.rs`, `cli_update.rs`, `cli_doctor.rs`, `cli_render_preview.rs`).
 
 ## Build & Test Commands
 

@@ -19,6 +19,7 @@ fn cli_help_displays_subcommands_and_flags() {
     assert!(stdout.contains(&format!("clipotle v{}", env!("CARGO_PKG_VERSION"))));
     assert!(stdout.contains("MIT License"));
     assert!(stdout.contains("init"));
+    assert!(stdout.contains("update"));
     assert!(stdout.contains("render"));
 
     let init_help = clipotle_cmd().args(["init", "--help"]).output().unwrap();
@@ -110,13 +111,17 @@ fn init_generates_manifest_and_respects_overwrite_guard() {
     let manifest: Manifest = serde_yml::from_str(&raw).unwrap();
     manifest.validate().unwrap();
     assert_eq!(manifest.version, 1);
+    assert_eq!(manifest.project.source_dir, "media");
     assert_eq!(manifest.clips.len(), 3);
-    assert!(manifest.clips.iter().all(|c| c.src.starts_with("media/")));
+    assert!(manifest.clips.iter().all(|c| !c.file.contains('/')));
     assert!(
         manifest
             .clips
             .iter()
-            .all(|c| c.meta.contains_key("_date_taken"))
+            .all(|c| c.meta.contains_key("_date_taken")
+                && c.meta
+                    .get("_added_on")
+                    .is_some_and(|v| v.starts_with("init (")))
     );
 
     // Second run without --force must abort and keep existing content untouched.
@@ -157,7 +162,7 @@ fn init_generates_manifest_and_respects_overwrite_guard() {
 
 #[test]
 fn manifest_rejects_underscore_keys_in_project_meta() {
-    let mut manifest = Manifest::with_defaults(vec![]);
+    let mut manifest = Manifest::with_defaults("media".to_string(), vec![]);
     manifest
         .project
         .meta
@@ -171,10 +176,11 @@ fn manifest_rejects_underscore_keys_in_project_meta() {
 fn manifest_rejects_unknown_or_builtin_underscore_keys_in_clip_meta() {
     let mut meta = BTreeMap::new();
     meta.insert("_date_taken".to_string(), "2026-04-10".to_string());
+    meta.insert("_added_on".to_string(), "init (2026-04-10)".to_string());
     meta.insert("day".to_string(), "1".to_string());
 
     let valid_clip = ClipEntry {
-        src: "media/a.jpg".to_string(),
+        file: "a.jpg".to_string(),
         skip: None,
         meta: meta.clone(),
         duration: None,
@@ -185,7 +191,7 @@ fn manifest_rejects_unknown_or_builtin_underscore_keys_in_clip_meta() {
         text: None,
         transition: None,
     };
-    Manifest::with_defaults(vec![valid_clip.clone()])
+    Manifest::with_defaults("media".to_string(), vec![valid_clip.clone()])
         .validate()
         .unwrap();
 
@@ -194,18 +200,22 @@ fn manifest_rejects_unknown_or_builtin_underscore_keys_in_clip_meta() {
     custom_underscore
         .meta
         .insert("_custom".to_string(), "nope".to_string());
-    assert!(Manifest::with_defaults(vec![custom_underscore])
-        .validate()
-        .is_err());
+    assert!(
+        Manifest::with_defaults("media".to_string(), vec![custom_underscore])
+            .validate()
+            .is_err()
+    );
 
     // Read-only built-in placeholder `_filename` must fail.
     let mut builtin_override = valid_clip;
     builtin_override
         .meta
         .insert("_filename".to_string(), "spoof.jpg".to_string());
-    assert!(Manifest::with_defaults(vec![builtin_override])
-        .validate()
-        .is_err());
+    assert!(
+        Manifest::with_defaults("media".to_string(), vec![builtin_override])
+            .validate()
+            .is_err()
+    );
 }
 
 #[test]
@@ -214,6 +224,7 @@ fn manifest_parses_shorthands_and_cardinal_positions() {
 version: 1
 project:
   output: out/trip.mp4
+  source_dir: media
   encoding:
     resolution: 1080x1920
     fps: 30
@@ -248,10 +259,10 @@ defaults:
     color: "#FFFFFF"
     margin: 40
 clips:
-  - src: media/1.jpg
+  - file: 1.jpg
     ken_burns: false
     text: "Day 1 in {_location}"
-  - src: media/2.jpg
+  - file: 2.jpg
     text: false
 "##;
 
@@ -302,7 +313,7 @@ fn init_filters_media_by_media_type() {
     let photos_manifest: Manifest =
         serde_yml::from_str(&fs::read_to_string(&photos_yaml).unwrap()).unwrap();
     assert_eq!(photos_manifest.clips.len(), 2);
-    assert!(photos_manifest.clips.iter().all(|c| !c.src.ends_with(".mp4")));
+    assert!(photos_manifest.clips.iter().all(|c| !c.file.ends_with(".mp4")));
 
     // Videos only.
     let videos_yaml = tmp.path().join("videos.yaml");
@@ -321,7 +332,7 @@ fn init_filters_media_by_media_type() {
     let videos_manifest: Manifest =
         serde_yml::from_str(&fs::read_to_string(&videos_yaml).unwrap()).unwrap();
     assert_eq!(videos_manifest.clips.len(), 1);
-    assert!(videos_manifest.clips[0].src.ends_with("VID_0003.mp4"));
+    assert_eq!(videos_manifest.clips[0].file, "VID_0003.mp4");
 
     // Invalid media-type is rejected by clap.
     let bad = clipotle_cmd()
@@ -362,8 +373,8 @@ fn init_respects_first_and_last_options() {
     assert!(res.status.success());
     let first_manifest: Manifest =
         serde_yml::from_str(&fs::read_to_string(&first_yaml).unwrap()).unwrap();
-    let first_srcs: Vec<&str> = first_manifest.clips.iter().map(|c| c.src.as_str()).collect();
-    assert_eq!(first_srcs, vec!["media/IMG_0001.jpg", "media/IMG_0002.jpg"]);
+    let first_files: Vec<&str> = first_manifest.clips.iter().map(|c| c.file.as_str()).collect();
+    assert_eq!(first_files, vec!["IMG_0001.jpg", "IMG_0002.jpg"]);
 
     // `--last 2` keeps the 2 most recent clips, still ordered chronologically.
     let last_yaml = tmp.path().join("last.yaml");
@@ -381,8 +392,8 @@ fn init_respects_first_and_last_options() {
     assert!(res.status.success());
     let last_manifest: Manifest =
         serde_yml::from_str(&fs::read_to_string(&last_yaml).unwrap()).unwrap();
-    let last_srcs: Vec<&str> = last_manifest.clips.iter().map(|c| c.src.as_str()).collect();
-    assert_eq!(last_srcs, vec!["media/IMG_0004.jpg", "media/IMG_0005.jpg"]);
+    let last_files: Vec<&str> = last_manifest.clips.iter().map(|c| c.file.as_str()).collect();
+    assert_eq!(last_files, vec!["IMG_0004.jpg", "IMG_0005.jpg"]);
 
     // `--first` and `--last` are mutually exclusive.
     let conflict = clipotle_cmd()
