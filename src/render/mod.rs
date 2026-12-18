@@ -1,24 +1,30 @@
+pub mod cache;
 pub mod drawtext;
+pub mod progress;
+pub mod stage1;
 
 use crate::cli::RenderArgs;
-use crate::manifest::{Manifest, TransitionType};
+use crate::manifest::{Manifest, VideoAudioMode};
+use crate::render::cache::cache_dir_for_manifest;
 use crate::render::drawtext::{build_drawtext_filter, build_preview_badge_filter};
-use crate::resolve::{RenderPlan, ResolvedClip, preview_output_path, resolve_render_plan};
+use crate::render::progress::ProgressBar;
+use crate::render::stage1::render_real_segment;
+use crate::resolve::{
+    RenderPlan, ResolvedClip, ResolvedTransition, preview_output_path, resolve_render_plan,
+};
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use std::env;
 use std::fs;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Alternating dark background colors used in `--preview` mode so cuts and crossfades stand out.
 const PREVIEW_PALETTE: &[&str] = &[
     "0x1e293b", "0x27272a", "0x1e1b4b", "0x14262b", "0x2d1f2f", "0x1f2937",
 ];
-
-/// Maximum number of segments combined in a single FFmpeg `xfade` chunk.
-const XFADE_CHUNK_SIZE: usize = 16;
 
 /// RAII temporary working directory cleaned up automatically when dropped.
 struct TempWorkDir {
@@ -50,15 +56,9 @@ impl Drop for TempWorkDir {
     }
 }
 
-/// Executes `clipotle render`. Currently implements `--preview` mode end-to-end
-/// (Stage 1 synthetic placeholders + Stage 2 assembly); full media rendering is next.
+/// Executes `clipotle render`: runs Stage 1 (either `--preview` placeholders or cached
+/// real photo/video rendering) in parallel, followed by Stage 2 assembly.
 pub fn run_render(args: &RenderArgs) -> Result<()> {
-    if !args.preview {
-        bail!(
-            "full media rendering is not implemented yet; run with `--preview` to generate a fast layout preview"
-        );
-    }
-
     if !args.manifest.exists() {
         bail!("manifest '{}' does not exist", args.manifest.display());
     }
@@ -69,7 +69,18 @@ pub fn run_render(args: &RenderArgs) -> Result<()> {
 
     let manifest_dir = resolve_manifest_dir(&args.manifest)?;
     let plan = resolve_render_plan(&manifest, &manifest_dir)?;
-    let target_output = preview_output_path(&plan.output_path);
+    let target_output = if args.preview {
+        preview_output_path(&plan.output_path)
+    } else {
+        plan.output_path.clone()
+    };
+
+    if !args.preview && target_output.exists() && !args.force {
+        bail!(
+            "output video '{}' already exists; pass --force to overwrite",
+            target_output.display()
+        );
+    }
 
     if let Some(parent) = target_output.parent()
         && !parent.as_os_str().is_empty()
@@ -92,18 +103,16 @@ pub fn run_render(args: &RenderArgs) -> Result<()> {
         .max(1);
     let ffmpeg_threads = (total_cpus / jobs).max(1);
 
-    let work_dir = TempWorkDir::new("clipotle-preview")?;
+    let work_dir = TempWorkDir::new(if args.preview {
+        "clipotle-preview"
+    } else {
+        "clipotle-render"
+    })?;
     let has_crossfades = plan
         .clips
         .iter()
         .take(plan.clips.len().saturating_sub(1))
-        .any(|c| c.transition.kind == TransitionType::Crossfade && c.transition.duration > 0.0);
-
-    println!(
-        "Stage 1 (preview): rendering {} placeholder clip(s) with {} worker(s)...",
-        plan.clips.len(),
-        jobs
-    );
+        .any(|c| c.transition.kind.xfade_name().is_some() && c.transition.duration > 0.0);
 
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(jobs)
@@ -113,22 +122,79 @@ pub fn run_render(args: &RenderArgs) -> Result<()> {
     // Bake `project.text` into Stage 1 only when hard cuts are used (so Stage 2 stays stream-copy).
     let bake_project_text_in_stage1 = !has_crossfades;
 
-    let segments: Vec<PathBuf> = pool.install(|| {
-        plan.clips
-            .par_iter()
-            .map(|clip| {
-                render_preview_segment(
-                    &plan,
-                    clip,
-                    &manifest.defaults.text.font,
-                    &manifest_dir,
-                    work_dir.path(),
-                    ffmpeg_threads,
-                    bake_project_text_in_stage1,
-                )
-            })
-            .collect::<Result<Vec<PathBuf>>>()
-    })?;
+    let segments: Vec<PathBuf> = if args.preview {
+        println!(
+            "Stage 1 (preview): rendering {} placeholder clip(s) with {} worker(s)...",
+            plan.clips.len(),
+            jobs
+        );
+        let bar = ProgressBar::new("Stage 1 (preview)", plan.clips.len());
+        let res = pool.install(|| {
+            plan.clips
+                .par_iter()
+                .map(|clip| {
+                    let seg = render_preview_segment(
+                        &plan,
+                        clip,
+                        &manifest.defaults.text.font,
+                        &manifest_dir,
+                        work_dir.path(),
+                        ffmpeg_threads,
+                        bake_project_text_in_stage1,
+                    )?;
+                    bar.inc(false);
+                    Ok(seg)
+                })
+                .collect::<Result<Vec<PathBuf>>>()
+        });
+        bar.finish();
+        res?
+    } else {
+        let cache_dir = cache_dir_for_manifest(&manifest_dir);
+        fs::create_dir_all(&cache_dir).with_context(|| {
+            format!(
+                "failed to create cache directory '{}'",
+                cache_dir.display()
+            )
+        })?;
+
+        println!(
+            "Stage 1: rendering {} clip(s) with {} worker(s) (cache: {})...",
+            plan.clips.len(),
+            jobs,
+            if args.no_cache { "disabled" } else { "enabled" }
+        );
+
+        let bar = ProgressBar::new("Stage 1", plan.clips.len());
+        let outcomes = pool.install(|| {
+            plan.clips
+                .par_iter()
+                .map(|clip| {
+                    let outcome = render_real_segment(
+                        &plan,
+                        clip,
+                        &manifest_dir,
+                        &cache_dir,
+                        work_dir.path(),
+                        ffmpeg_threads,
+                        bake_project_text_in_stage1,
+                        args.no_cache,
+                    )?;
+                    bar.inc(outcome.cache_hit);
+                    Ok(outcome)
+                })
+                .collect::<Result<Vec<_>>>()
+        });
+        bar.finish();
+        let outcomes = outcomes?;
+
+        let cache_hits = outcomes.iter().filter(|o| o.cache_hit).count();
+        let rendered = outcomes.len() - cache_hits;
+        println!(
+            "Stage 1 complete: {rendered} rendered, {cache_hits} reused from cache."
+        );
+        outcomes.into_iter().map(|o| o.path).collect()
+    };
 
     println!(
         "Stage 2 (assembly): joining {} segment(s) ({})...",
@@ -144,6 +210,7 @@ pub fn run_render(args: &RenderArgs) -> Result<()> {
         &plan,
         &segments,
         has_crossfades,
+        args.preview,
         &manifest_dir,
         work_dir.path(),
         &target_output,
@@ -151,7 +218,11 @@ pub fn run_render(args: &RenderArgs) -> Result<()> {
         ffmpeg_threads,
     )?;
 
-    println!("Preview written to {}", target_output.display());
+    if args.preview {
+        println!("Preview written to {}", target_output.display());
+    } else {
+        println!("Video written to {}", target_output.display());
+    }
 
     if args.open {
         open_in_default_player(&target_output)?;
@@ -197,8 +268,16 @@ fn render_preview_segment(
         vf_parts.push(build_drawtext_filter(text, &text_file, manifest_dir)?);
     }
 
-    // Bake project-level text in Stage 1 when Stage 2 uses `concat -c copy`.
-    if bake_project_text && let Some(project_text) = &plan.project_text {
+    // Per-clip resolved `project.text` (e.g. `{_filename}`), or static `plan.project_text` for hard cuts.
+    let project_overlay = clip
+        .project_text
+        .as_ref()
+        .or(if bake_project_text {
+            plan.project_text.as_ref()
+        } else {
+            None
+        });
+    if let Some(project_text) = project_overlay {
         let proj_file = work_dir.join(format!("proj_text_{:05}.txt", clip.index));
         vf_parts.push(build_drawtext_filter(project_text, &proj_file, manifest_dir)?);
     }
@@ -206,16 +285,21 @@ fn render_preview_segment(
     let vf = vf_parts.join(",");
     let color_src = format!(
         "color=c={bg_color}:s={}x{}:r={}:d={:.3}",
-        plan.width, plan.height, plan.fps, clip.duration
+        plan.width, plan.height, plan.fps, clip.segment_duration
     );
-    let duration_str = format!("{:.3}", clip.duration);
+    let duration_str = format!("{:.3}", clip.segment_duration);
 
+    let threads_str = ffmpeg_threads.to_string();
     run_ffmpeg(&[
         "-y",
         "-v",
         "error",
         "-threads",
-        &ffmpeg_threads.to_string(),
+        &threads_str,
+        "-filter_threads",
+        &threads_str,
+        "-filter_complex_threads",
+        &threads_str,
         "-f",
         "lavfi",
         "-i",
@@ -255,6 +339,7 @@ fn assemble_stage2(
     plan: &RenderPlan,
     segments: &[PathBuf],
     has_crossfades: bool,
+    preview: bool,
     manifest_dir: &Path,
     work_dir: &Path,
     target_output: &Path,
@@ -270,25 +355,10 @@ fn assemble_stage2(
     if !has_crossfades {
         concat_hard_cuts(segments, work_dir, &assembled_video)?;
     } else {
-        let durations: Vec<f32> = plan.clips.iter().map(|c| c.duration).collect();
-        let transitions: Vec<f32> = plan
-            .clips
-            .iter()
-            .take(plan.clips.len().saturating_sub(1))
-            .map(|c| {
-                if c.transition.kind == TransitionType::Crossfade {
-                    c.transition.duration
-                } else {
-                    0.0
-                }
-            })
-            .collect();
-
-        assemble_crossfades_chunked(
+        assemble_isolated_transitions(
+            plan,
             segments,
-            &durations,
-            &transitions,
-            plan.project_text.as_ref(),
+            preview,
             manifest_dir,
             work_dir,
             &assembled_video,
@@ -299,12 +369,14 @@ fn assemble_stage2(
 
     if let Some(audio) = &plan.project_audio {
         let total_duration = estimate_total_duration(plan);
+        let duck_music = plan.clips.iter().any(|c| c.audio == VideoAudioMode::Duck);
         mux_background_audio(
             &assembled_video,
             &audio.track,
             audio.volume,
             audio.fade_out,
             total_duration,
+            duck_music,
             target_output,
         )?;
     }
@@ -341,40 +413,90 @@ fn concat_hard_cuts(segments: &[PathBuf], work_dir: &Path, output: &Path) -> Res
     .context("Stage 2 concat failed")
 }
 
-/// Joins segments with `xfade` / `acrossfade`, splitting into parallel chunks of
-/// `XFADE_CHUNK_SIZE` when there are many clips so filter graphs stay bounded.
+/// Describes a single independent Stage 2 slice (either a clip's clean body or a 2-input
+/// transition window) that will be joined via `concat -c copy`.
+enum Stage2Job {
+    /// Reuse a Stage 1 segment verbatim without re-encoding.
+    PassThrough { src: PathBuf },
+    /// Trim a clip's clean body `[trim_start .. trim_start + duration]` from its Stage 1 segment.
+    Body {
+        index: usize,
+        src: PathBuf,
+        trim_start: f32,
+        duration: f32,
+        out: PathBuf,
+    },
+    /// Render an isolated 2-input `xfade` + `acrossfade` at `offset=0` (O(1) RAM).
+    Transition {
+        index: usize,
+        left_src: PathBuf,
+        left_start: f32,
+        right_src: PathBuf,
+        xfade_name: &'static str,
+        duration: f32,
+        out: PathBuf,
+    },
+}
+
+/// Assembles a timeline containing `xfade` transitions using isolated 2-input transition
+/// rendering + body slicing in parallel, followed by a single `concat -c copy`.
+/// Keeps memory strictly O(1) regardless of total clip count.
 #[allow(clippy::too_many_arguments)]
-fn assemble_crossfades_chunked(
+fn assemble_isolated_transitions(
+    plan: &RenderPlan,
     segments: &[PathBuf],
-    durations: &[f32],
-    transitions: &[f32],
-    project_text: Option<&crate::resolve::ResolvedText>,
+    preview: bool,
     manifest_dir: &Path,
     work_dir: &Path,
     output: &Path,
     jobs: usize,
     ffmpeg_threads: usize,
 ) -> Result<()> {
-    if segments.len() <= XFADE_CHUNK_SIZE {
-        return run_xfade_batch(
-            segments,
-            durations,
-            transitions,
-            project_text,
-            manifest_dir,
-            work_dir,
-            output,
-            ffmpeg_threads,
-        );
-    }
+    let mut job_list: Vec<Stage2Job> = Vec::with_capacity(segments.len() * 2);
 
-    // Split into chunks, run xfade per chunk in parallel, then merge the resulting chunks.
-    let mut chunk_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut start = 0;
-    while start < segments.len() {
-        let end = (start + XFADE_CHUNK_SIZE).min(segments.len());
-        chunk_ranges.push((start, end));
-        start = end;
+    for i in 0..segments.len() {
+        let incoming = if i > 0 && plan.clips[i - 1].transition.kind.xfade_name().is_some() {
+            plan.clips[i - 1].transition.duration
+        } else {
+            0.0
+        };
+        let outgoing =
+            if i + 1 < segments.len() && plan.clips[i].transition.kind.xfade_name().is_some() {
+                plan.clips[i].transition.duration
+            } else {
+                0.0
+            };
+
+        if incoming == 0.0 && outgoing == 0.0 && plan.project_text.is_none() {
+            job_list.push(Stage2Job::PassThrough {
+                src: segments[i].clone(),
+            });
+        } else {
+            job_list.push(Stage2Job::Body {
+                index: i,
+                src: segments[i].clone(),
+                trim_start: incoming,
+                duration: plan.clips[i].duration,
+                out: work_dir.join(format!("s2_body_{i:05}.mp4")),
+            });
+        }
+
+        if i + 1 < segments.len()
+            && let Some(xfade_name) = plan.clips[i].transition.kind.xfade_name()
+            && plan.clips[i].transition.duration > 0.0
+        {
+            let trans_dur = plan.clips[i].transition.duration;
+            let left_start = (plan.clips[i].segment_duration - trans_dur).max(0.0);
+            job_list.push(Stage2Job::Transition {
+                index: i,
+                left_src: segments[i].clone(),
+                left_start,
+                right_src: segments[i + 1].clone(),
+                xfade_name,
+                duration: trans_dur,
+                out: work_dir.join(format!("s2_trans_{i:05}.mp4")),
+            });
+        }
     }
 
     let pool = rayon::ThreadPoolBuilder::new()
@@ -382,238 +504,324 @@ fn assemble_crossfades_chunked(
         .build()
         .context("failed to build Stage 2 thread pool")?;
 
-    let chunk_results: Vec<(PathBuf, f32)> = pool.install(|| {
-        chunk_ranges
+    let bar = ProgressBar::new("Stage 2 (transitions)", job_list.len());
+    let slice_paths: Result<Vec<PathBuf>> = pool.install(|| {
+        job_list
             .par_iter()
-            .enumerate()
-            .map(|(chunk_idx, &(s, e))| {
-                let chunk_out = work_dir.join(format!("chunk_{chunk_idx:03}.mp4"));
-                let chunk_segs = &segments[s..e];
-                let chunk_durs = &durations[s..e];
-                let chunk_trans = &transitions[s..e - 1];
-                let chunk_dur = compute_batch_duration(chunk_durs, chunk_trans);
-                run_xfade_batch(
-                    chunk_segs,
-                    chunk_durs,
-                    chunk_trans,
-                    None,
-                    manifest_dir,
-                    work_dir,
-                    &chunk_out,
-                    ffmpeg_threads,
-                )?;
-                Ok((chunk_out, chunk_dur))
+            .map(|job| {
+                let path = match job {
+                    Stage2Job::PassThrough { src } => src.clone(),
+                    Stage2Job::Body {
+                        index,
+                        src,
+                        trim_start,
+                        duration,
+                        out,
+                    } => {
+                        render_body_slice(
+                            *index,
+                            src,
+                            *trim_start,
+                            *duration,
+                            plan.fps,
+                            plan.project_text.as_ref(),
+                            preview,
+                            manifest_dir,
+                            work_dir,
+                            out,
+                            ffmpeg_threads,
+                        )?;
+                        out.clone()
+                    }
+                    Stage2Job::Transition {
+                        index,
+                        left_src,
+                        left_start,
+                        right_src,
+                        xfade_name,
+                        duration,
+                        out,
+                    } => {
+                        render_transition_slice(
+                            *index,
+                            left_src,
+                            *left_start,
+                            right_src,
+                            xfade_name,
+                            *duration,
+                            plan.fps,
+                            plan.project_text.as_ref(),
+                            preview,
+                            manifest_dir,
+                            work_dir,
+                            out,
+                            ffmpeg_threads,
+                        )?;
+                        out.clone()
+                    }
+                };
+                bar.inc(false);
+                Ok(path)
             })
-            .collect::<Result<Vec<(PathBuf, f32)>>>()
-    })?;
+            .collect()
+    });
+    bar.finish();
+    let slice_paths = slice_paths?;
 
-    let merged_segs: Vec<PathBuf> = chunk_results.iter().map(|(p, _)| p.clone()).collect();
-    let merged_durs: Vec<f32> = chunk_results.iter().map(|(_, d)| *d).collect();
-    let boundary_trans: Vec<f32> = chunk_ranges
-        .iter()
-        .take(chunk_ranges.len().saturating_sub(1))
-        .map(|&(_, end)| transitions[end - 1])
-        .collect();
-
-    assemble_crossfades_chunked(
-        &merged_segs,
-        &merged_durs,
-        &boundary_trans,
-        project_text,
-        manifest_dir,
-        work_dir,
-        output,
-        jobs,
-        ffmpeg_threads,
-    )
+    concat_hard_cuts(&slice_paths, work_dir, output)
 }
 
-/// Runs a single FFmpeg `xfade` + `acrossfade` filter graph for a batch of segments,
-/// optionally compositing `project_text` on top of the final joined stream.
+/// Extracts a clip's clean body slice `[trim_start .. trim_start + duration]` with exact frame
+/// boundaries and optional static `project.text` overlay.
 #[allow(clippy::too_many_arguments)]
-fn run_xfade_batch(
-    segments: &[PathBuf],
-    durations: &[f32],
-    transitions: &[f32],
+fn render_body_slice(
+    index: usize,
+    src: &Path,
+    trim_start: f32,
+    duration: f32,
+    fps: u32,
     project_text: Option<&crate::resolve::ResolvedText>,
+    preview: bool,
     manifest_dir: &Path,
     work_dir: &Path,
     output: &Path,
     ffmpeg_threads: usize,
 ) -> Result<()> {
-    if segments.len() == 1 {
-        if let Some(text) = project_text {
-            let text_file = work_dir.join("proj_text_final.txt");
-            let vf = build_drawtext_filter(text, &text_file, manifest_dir)?;
-            return run_ffmpeg(&[
-                "-y",
-                "-v",
-                "error",
-                "-i",
-                &segments[0].to_string_lossy(),
-                "-vf",
-                &vf,
-                "-c:v",
-                "libx264",
-                "-preset",
-                "ultrafast",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "copy",
-                "-movflags",
-                "+faststart",
-                &output.to_string_lossy(),
-            ]);
-        }
-        fs::copy(&segments[0], output).context("failed to copy single segment to output")?;
-        return Ok(());
-    }
+    let preset = if preview { "ultrafast" } else { "medium" };
+    let crf = if preview { "28" } else { "18" };
+    let threads_str = ffmpeg_threads.to_string();
+    let start_str = format!("{trim_start:.3}");
+    let dur_str = format!("{duration:.3}");
 
     let mut args: Vec<String> = vec![
         "-y".to_string(),
         "-v".to_string(),
         "error".to_string(),
         "-threads".to_string(),
-        ffmpeg_threads.to_string(),
+        threads_str.clone(),
+        "-filter_threads".to_string(),
+        threads_str.clone(),
+        "-filter_complex_threads".to_string(),
+        threads_str,
     ];
 
-    for seg in segments {
-        args.push("-i".to_string());
-        args.push(seg.to_string_lossy().to_string());
+    if trim_start > 0.0 {
+        args.push("-ss".to_string());
+        args.push(start_str);
     }
 
-    let mut filter_parts: Vec<String> = Vec::new();
-    let mut prev_v = "[0:v]".to_string();
-    let mut prev_a = "[0:a]".to_string();
-    let mut running_duration = durations[0];
-
-    for i in 1..segments.len() {
-        let trans_dur = transitions[i - 1]
-            .min((running_duration - 0.05).max(0.0))
-            .min((durations[i] - 0.05).max(0.0));
-        let v_out = format!("[v{i}]");
-        let a_out = format!("[a{i}]");
-
-        if trans_dur > 0.0 {
-            let offset = (running_duration - trans_dur).max(0.0);
-            filter_parts.push(format!(
-                "{prev_v}[{i}:v]xfade=transition=fade:duration={trans_dur:.3}:offset={offset:.3}{v_out}"
-            ));
-            filter_parts.push(format!(
-                "{prev_a}[{i}:a]acrossfade=d={trans_dur:.3}{a_out}"
-            ));
-            running_duration = running_duration + durations[i] - trans_dur;
-        } else {
-            filter_parts.push(format!("{prev_v}[{i}:v]concat=n=2:v=1:a=0{v_out}"));
-            filter_parts.push(format!("{prev_a}[{i}:a]concat=n=2:v=0:a=1{a_out}"));
-            running_duration += durations[i];
-        }
-
-        prev_v = v_out;
-        prev_a = a_out;
-    }
-
-    let final_v = if let Some(text) = project_text {
-        let text_file = work_dir.join("proj_text_final.txt");
-        let drawtext = build_drawtext_filter(text, &text_file, manifest_dir)?;
-        let out_label = "[vfinal]".to_string();
-        filter_parts.push(format!("{prev_v}{drawtext}{out_label}"));
-        out_label
-    } else {
-        prev_v
-    };
-
-    let filter_complex = filter_parts.join(";");
     args.extend([
-        "-filter_complex".to_string(),
-        filter_complex,
-        "-map".to_string(),
-        final_v,
-        "-map".to_string(),
-        prev_a,
+        "-i".to_string(),
+        src.to_string_lossy().to_string(),
+        "-t".to_string(),
+        dur_str,
+    ]);
+
+    if let Some(text) = project_text {
+        let text_file = work_dir.join(format!("proj_body_{index:05}.txt"));
+        let drawtext = build_drawtext_filter(text, &text_file, manifest_dir)?;
+        args.extend(["-vf".to_string(), drawtext]);
+    }
+
+    args.extend([
+        "-r".to_string(),
+        fps.to_string(),
         "-c:v".to_string(),
         "libx264".to_string(),
         "-preset".to_string(),
-        "ultrafast".to_string(),
+        preset.to_string(),
+        "-crf".to_string(),
+        crf.to_string(),
         "-pix_fmt".to_string(),
         "yuv420p".to_string(),
         "-c:a".to_string(),
         "aac".to_string(),
+        "-b:a".to_string(),
+        "192k".to_string(),
         "-ar".to_string(),
         "48000".to_string(),
         "-ac".to_string(),
         "2".to_string(),
-        "-movflags".to_string(),
-        "+faststart".to_string(),
+        "-shortest".to_string(),
         output.to_string_lossy().to_string(),
     ]);
 
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    run_ffmpeg(&arg_refs).context("Stage 2 xfade assembly failed")
+    run_ffmpeg(&arg_refs).with_context(|| format!("failed to render Stage 2 body slice #{index}"))
 }
 
-/// Mixes a background music track onto the assembled video with volume scaling and fade-out.
+/// Renders an isolated 2-input `xfade` + `acrossfade` transition window at `offset=0`
+/// between the tail of `left_src` and the head of `right_src`.
+#[allow(clippy::too_many_arguments)]
+fn render_transition_slice(
+    index: usize,
+    left_src: &Path,
+    left_start: f32,
+    right_src: &Path,
+    xfade_name: &str,
+    duration: f32,
+    fps: u32,
+    project_text: Option<&crate::resolve::ResolvedText>,
+    preview: bool,
+    manifest_dir: &Path,
+    work_dir: &Path,
+    output: &Path,
+    ffmpeg_threads: usize,
+) -> Result<()> {
+    let preset = if preview { "ultrafast" } else { "medium" };
+    let crf = if preview { "28" } else { "18" };
+    let threads_str = ffmpeg_threads.to_string();
+    let left_start_str = format!("{left_start:.3}");
+    let dur_str = format!("{duration:.3}");
+
+    let mut filter_parts = vec![
+        format!(
+            "[0:v]setpts=PTS-STARTPTS,fps={fps}[v0];[1:v]setpts=PTS-STARTPTS,fps={fps}[v1];[v0][v1]xfade=transition={xfade_name}:duration={duration:.3}:offset=0[vx]"
+        ),
+        format!(
+            "[0:a]asetpts=PTS-STARTPTS[a0];[1:a]asetpts=PTS-STARTPTS[a1];[a0][a1]acrossfade=d={duration:.3}[ax]"
+        ),
+    ];
+
+    let final_v = if let Some(text) = project_text {
+        let text_file = work_dir.join(format!("proj_trans_{index:05}.txt"));
+        let drawtext = build_drawtext_filter(text, &text_file, manifest_dir)?;
+        filter_parts.push(format!("[vx]{drawtext}[vout]"));
+        "[vout]"
+    } else {
+        "[vx]"
+    };
+
+    let filter_complex = filter_parts.join(";");
+
+    run_ffmpeg(&[
+        "-y",
+        "-v",
+        "error",
+        "-threads",
+        &threads_str,
+        "-filter_threads",
+        &threads_str,
+        "-filter_complex_threads",
+        &threads_str,
+        "-ss",
+        &left_start_str,
+        "-t",
+        &dur_str,
+        "-i",
+        &left_src.to_string_lossy(),
+        "-t",
+        &dur_str,
+        "-i",
+        &right_src.to_string_lossy(),
+        "-filter_complex",
+        &filter_complex,
+        "-map",
+        final_v,
+        "-map",
+        "[ax]",
+        "-t",
+        &dur_str,
+        "-r",
+        &fps.to_string(),
+        "-c:v",
+        "libx264",
+        "-preset",
+        preset,
+        "-crf",
+        crf,
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-shortest",
+        &output.to_string_lossy(),
+    ])
+    .with_context(|| format!("failed to render Stage 2 transition #{index}"))
+}
+
+/// Mixes a background music track onto the assembled video with volume scaling, fade-out,
+/// and optional sidechain ducking under clip audio.
 fn mux_background_audio(
     video_path: &Path,
     audio_track: &Path,
     volume: f32,
     fade_out: f32,
     total_duration: f32,
+    duck_music: bool,
     output: &Path,
 ) -> Result<()> {
     let fade_dur = fade_out.min(total_duration).max(0.0);
     let fade_start = (total_duration - fade_dur).max(0.0);
-    let af = if fade_dur > 0.0 {
-        format!(
-            "[1:a]volume={volume:.3},afade=t=out:st={fade_start:.3}:d={fade_dur:.3}[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=0[aout]"
-        )
+    let bg_chain = if fade_dur > 0.0 {
+        format!("[1:a]volume={volume:.3},afade=t=out:st={fade_start:.3}:d={fade_dur:.3}[bg]")
     } else {
-        format!(
-            "[1:a]volume={volume:.3}[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=0[aout]"
-        )
+        format!("[1:a]volume={volume:.3}[bg]")
     };
 
-    run_ffmpeg(&[
-        "-y",
-        "-v",
-        "error",
-        "-i",
-        &video_path.to_string_lossy(),
-        "-i",
-        &audio_track.to_string_lossy(),
-        "-filter_complex",
-        &af,
-        "-map",
-        "0:v",
-        "-map",
-        "[aout]",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        "-shortest",
-        "-movflags",
-        "+faststart",
-        &output.to_string_lossy(),
-    ])
+    let af = if duck_music {
+        format!(
+            "{bg_chain};[0:a]asplit=2[fg][sc];[bg][sc]sidechaincompress=threshold=0.03:ratio=6:attack=50:release=300[bg_ducked];[fg][bg_ducked]amix=inputs=2:duration=first:dropout_transition=0[aout]"
+        )
+    } else {
+        format!("{bg_chain};[0:a][bg]amix=inputs=2:duration=first:dropout_transition=0[aout]")
+    };
+
+    run_ffmpeg_with_progress(
+        &[
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            &video_path.to_string_lossy(),
+            "-i",
+            &audio_track.to_string_lossy(),
+            "-filter_complex",
+            &af,
+            "-map",
+            "0:v",
+            "-map",
+            "[aout]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            &output.to_string_lossy(),
+        ],
+        "Stage 2 (audio mux)",
+        total_duration,
+    )
     .context("Stage 2 background audio mux failed")
 }
 
 /// Computes the expected duration of a batch of clips after subtracting crossfade overlaps.
-fn compute_batch_duration(durations: &[f32], transitions: &[f32]) -> f32 {
+fn compute_batch_duration(durations: &[f32], transitions: &[ResolvedTransition]) -> f32 {
     if durations.is_empty() {
         return 0.0;
     }
     let mut total = durations[0];
     for i in 1..durations.len() {
-        let overlap = transitions[i - 1]
-            .min((total - 0.05).max(0.0))
-            .min((durations[i] - 0.05).max(0.0));
+        let overlap = if transitions[i - 1].kind.xfade_name().is_some() {
+            transitions[i - 1]
+                .duration
+                .min((total - 0.05).max(0.0))
+                .min((durations[i] - 0.05).max(0.0))
+        } else {
+            0.0
+        };
         total = total + durations[i] - overlap;
     }
     total
@@ -621,24 +829,77 @@ fn compute_batch_duration(durations: &[f32], transitions: &[f32]) -> f32 {
 
 /// Estimates the total timeline duration of a `RenderPlan` for audio fade-out calculation.
 fn estimate_total_duration(plan: &RenderPlan) -> f32 {
-    let durs: Vec<f32> = plan.clips.iter().map(|c| c.duration).collect();
-    let trans: Vec<f32> = plan
+    let durs: Vec<f32> = plan.clips.iter().map(|c| c.segment_duration).collect();
+    let trans: Vec<ResolvedTransition> = plan
         .clips
         .iter()
         .take(plan.clips.len().saturating_sub(1))
-        .map(|c| {
-            if c.transition.kind == TransitionType::Crossfade {
-                c.transition.duration
-            } else {
-                0.0
-            }
-        })
+        .map(|c| c.transition)
         .collect();
     compute_batch_duration(&durs, &trans)
 }
 
+/// Executes `ffmpeg` with `-progress pipe:1 -nostats` and updates a live `ProgressBar`
+/// based on `out_time_us` relative to `expected_duration_secs`.
+fn run_ffmpeg_with_progress(
+    args: &[&str],
+    label: &str,
+    expected_duration_secs: f32,
+) -> Result<()> {
+    let mut full_args = Vec::with_capacity(args.len() + 3);
+    full_args.push("-nostats");
+    full_args.push("-progress");
+    full_args.push("pipe:1");
+    full_args.extend_from_slice(args);
+
+    let mut child = Command::new("ffmpeg")
+        .args(&full_args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("failed to spawn 'ffmpeg' (is it installed and in PATH?)")?;
+
+    let stdout = child.stdout.take().context("failed to capture ffmpeg stdout")?;
+    let stderr = child.stderr.take().context("failed to capture ffmpeg stderr")?;
+
+    // Drain stderr on a background thread so the pipe never blocks ffmpeg.
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = String::new();
+        let mut reader = stderr;
+        let _ = reader.read_to_string(&mut buf);
+        buf
+    });
+
+    let total_tenths = ((expected_duration_secs * 10.0).round() as usize).max(1);
+    let bar = ProgressBar::new(label, total_tenths);
+
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+        if let Some(us_str) = line.strip_prefix("out_time_us=")
+            && let Ok(us) = us_str.trim().parse::<u64>()
+        {
+            let tenths = (us / 100_000) as usize;
+            bar.set(tenths);
+        }
+    }
+
+    let status = child.wait().context("failed to wait for ffmpeg")?;
+    let stderr_text = stderr_handle.join().unwrap_or_default();
+
+    if !status.success() {
+        bar.finish();
+        bail!(
+            "ffmpeg exited with status {}: {}",
+            status,
+            stderr_text.trim()
+        );
+    }
+
+    bar.finish();
+    Ok(())
+}
+
 /// Executes `ffmpeg` with the given arguments and surfaces stderr on failure.
-fn run_ffmpeg(args: &[&str]) -> Result<()> {
+pub(crate) fn run_ffmpeg(args: &[&str]) -> Result<()> {
     let output = Command::new("ffmpeg")
         .args(args)
         .output()

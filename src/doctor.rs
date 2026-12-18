@@ -102,8 +102,8 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
 
     // 4. Check source directories and clip files readability.
     match check_sources(&manifest, &manifest_dir) {
-        Ok((active, disabled)) => println!(
-            "[OK] Source files readable: {active} clip(s) to process ({disabled} disabled)."
+        Ok((active, skipped)) => println!(
+            "[OK] Source files readable: {active} clip(s) to process ({skipped} skipped)."
         ),
         Err(err) => {
             println!("[FAIL] {err}");
@@ -150,16 +150,16 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
     all_ok
 }
 
-/// Verifies that all enabled clip sources, their parent directories, and any configured
-/// project audio track are readable. Returns `(active_clips, disabled_clips)`.
+/// Verifies that all non-skipped clip sources, their parent directories, and any configured
+/// project audio track are readable. Returns `(active_clips, skipped_clips)`.
 fn check_sources(manifest: &Manifest, manifest_dir: &Path) -> Result<(usize, usize)> {
     let mut active_clips = 0usize;
-    let mut disabled_clips = 0usize;
+    let mut skipped_clips = 0usize;
     let mut checked_dirs: BTreeSet<PathBuf> = BTreeSet::new();
 
     for (idx, clip) in manifest.clips.iter().enumerate() {
-        if clip.enabled == Some(false) {
-            disabled_clips += 1;
+        if clip.is_skipped() {
+            skipped_clips += 1;
             continue;
         }
         active_clips += 1;
@@ -182,7 +182,7 @@ fn check_sources(manifest: &Manifest, manifest_dir: &Path) -> Result<(usize, usi
     }
 
     if active_clips == 0 {
-        bail!("manifest contains 0 enabled clips to process");
+        bail!("manifest contains 0 active clips to process");
     }
 
     if let Some(audio) = &manifest.project.audio {
@@ -196,7 +196,7 @@ fn check_sources(manifest: &Manifest, manifest_dir: &Path) -> Result<(usize, usi
         })?;
     }
 
-    Ok((active_clips, disabled_clips))
+    Ok((active_clips, skipped_clips))
 }
 
 /// Resolves the directory containing the manifest file as an absolute path.
@@ -274,7 +274,7 @@ fn collect_used_fonts(manifest: &Manifest) -> BTreeSet<String> {
     }
 
     for clip in &manifest.clips {
-        if clip.enabled == Some(false) {
+        if clip.is_skipped() {
             continue;
         }
         if let Some(TextOverride::Patch(patch)) = &clip.text

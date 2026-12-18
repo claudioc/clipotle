@@ -49,18 +49,21 @@ cargo run doctor path/to/proj.yaml
 
 `doctor` verifies `ffmpeg` and `ffprobe` versions (including `drawtext` filter support), checks that the YAML manifest exists and passes schema validation, verifies that all enabled clip sources (and optional background audio track) are readable, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
 
-Render a fast layout/timing preview without decoding real photos or videos:
+Render a video (or a fast placeholder preview) from a manifest:
 
 ```bash
-cargo run render --preview     # defaults to ./clipotle.yaml -> out/video.preview.mp4
-cargo run render path/to/proj.yaml --preview --open
+cargo run render --preview --open          # fast placeholder preview -> out/video.preview.mp4
+cargo run render                           # full render -> out/video.mp4 (defaults to ./clipotle.yaml)
+cargo run render path/to/proj.yaml --open
 ```
 
 Options for `render`:
 
 - `--preview`: generate a `<stem>.preview.<ext>` video using numbered placeholder rectangles (`#1 / N`) with your real text overlays, cardinal positions, durations, transitions (`cut` / `crossfade`), and optional background audio.
 - `--open`: open the rendered video in the default system player when finished.
-- `-j, --jobs <N>`: number of parallel worker jobs for Stage 1 rendering.
+- `-f, --force`: overwrite the final output video if it already exists (without `--force`, `render` aborts; `--preview` always overwrites).
+- `--no-cache`: ignore cached Stage 1 segments in `.clipotle-cache/` and re-render all clips from scratch.
+- `-j, --jobs <N>`: number of parallel worker jobs for Stage 1 rendering (defaults to `min(cpus, 4)` with per-process `-threads` capping).
 
 ## Running Tests
 
@@ -73,3 +76,11 @@ cargo test
 - [ADR-0001: Core Architecture and FFmpeg Pipeline](docs/adr/0001-architecture-and-pipeline.md)
 - [ADR-0002: Project Manifest Schema (`clipotle.yaml`)](docs/adr/0002-manifest-schema.md)
 - [ADR-0003: Manifest Update Command (`update`)](docs/adr/0003-manifest-update-command.md)
+
+## Contributing
+
+See [AGENTS.md](AGENTS.md) for coding conventions, FFmpeg pipeline invariants, and workflow guidelines.
+
+## License
+
+Released under the [MIT License](LICENSE).

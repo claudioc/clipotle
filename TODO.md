@@ -22,5 +22,5 @@
 - [x] Wire `clipotle render [manifest] [--preview] [--open] [-j/--jobs <N>]` CLI options and progress output
 - [x] Add unit tests (resolution, templates, positioning) and end-to-end FFmpeg integration tests for `--preview`
 - [x] Document `render --preview` workflow and flags in `README.md`
-- [ ] Implement Stage 1 real photo and video rendering (`fit` modes `crop` / `blur-pillarbox` / `pad`, Ken Burns `zoompan`, video `trim_start`/duration, audio `none` / `keep` / `duck`, parallel execution with `rayon`, and hash-based segment cache)
-- [ ] Add end-to-end integration tests for real photo/video rendering and update `README.md`
+- [x] Implement Stage 1 real photo and video rendering (`fit` modes `crop` / `blur-pillarbox` / `pad`, Ken Burns `zoompan`, video `trim_start`/duration, audio `none` / `keep` / `duck`, parallel execution with `rayon`, and hash-based segment cache)
+- [x] Add end-to-end integration tests for real photo/video rendering and update `README.md`

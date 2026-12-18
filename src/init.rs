@@ -54,7 +54,7 @@ pub fn run_init(args: &InitArgs) -> Result<()> {
             let src = format_relative_src(&item.path, &manifest_dir);
             ClipEntry {
                 src,
-                enabled: None,
+                skip: None,
                 meta: item.meta,
                 duration: None,
                 fit: None,
@@ -113,9 +113,11 @@ fn annotate_manifest_yaml(yaml: &str) -> String {
             let comment = if trimmed.starts_with("fit:") {
                 Some("# crop | blur-pillarbox | pad")
             } else if trimmed.starts_with("type:") {
-                Some("# cut | crossfade")
+                Some("# none | crossfade | fadeblack | fadewhite | dissolve | slideleft | slideright | wipeleft | wiperight | smoothleft | smoothright | zoomin")
             } else if trimmed.starts_with("direction:") {
                 Some("# auto | in | out")
+            } else if trimmed.starts_with("quality:") {
+                Some("# high | normal")
             } else if trimmed.starts_with("audio:") {
                 Some("# none | keep | duck")
             } else if trimmed.starts_with("position:") {

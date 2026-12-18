@@ -28,6 +28,18 @@ pub struct ResolvedAudio {
     pub fade_out: f32,
 }
 
+/// Computes the default box padding as one third of `font_size` (minimum 1 px).
+fn default_box_padding(font_size: u32) -> u32 {
+    (font_size / 3).max(1)
+}
+
+/// Resolved background box behind a text overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTextBox {
+    pub color: String,
+    pub padding: u32,
+}
+
 /// Resolved text overlay ready to pass to FFmpeg `drawtext`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedText {
@@ -37,6 +49,7 @@ pub struct ResolvedText {
     pub font_size: u32,
     pub color: String,
     pub margin: u32,
+    pub text_box: Option<ResolvedTextBox>,
 }
 
 /// Resolved transition applied after a clip.
@@ -53,12 +66,17 @@ pub struct ResolvedClip {
     pub total: usize,
     pub src_path: PathBuf,
     pub kind: MediaKind,
+    /// Clean visible duration requested by the user.
     pub duration: f32,
+    /// Actual Stage 1 segment duration including incoming/outgoing `xfade` transition handles.
+    pub segment_duration: f32,
     pub trim_start: f32,
     pub fit: FitMode,
     pub ken_burns: KenBurnsConfig,
     pub audio: VideoAudioMode,
     pub text: Option<ResolvedText>,
+    /// Per-clip resolved `project.text` when `project.text.template` references clip-scoped placeholders.
+    pub project_text: Option<ResolvedText>,
     pub transition: ResolvedTransition,
 }
 
@@ -70,23 +88,33 @@ pub fn resolve_render_plan(manifest: &Manifest, manifest_dir: &Path) -> Result<R
     let (width, height) = parse_resolution(&manifest.project.resolution)?;
     let output_path = resolve_path(manifest_dir, &manifest.project.output);
 
-    let enabled_clips: Vec<&ClipEntry> = manifest
+    let active_clips: Vec<&ClipEntry> = manifest
         .clips
         .iter()
-        .filter(|c| c.enabled != Some(false))
+        .filter(|c| !c.is_skipped())
         .collect();
 
-    if enabled_clips.is_empty() {
-        bail!("manifest contains 0 enabled clips to render");
+    if active_clips.is_empty() {
+        bail!("manifest contains 0 active clips to render");
     }
 
-    let total = enabled_clips.len();
+    let total = active_clips.len();
 
-    let project_text = manifest
+    let project_text_is_per_clip = manifest
         .project
         .text
         .as_ref()
-        .and_then(|cfg| resolve_project_text(cfg, &manifest.project.meta, total));
+        .is_some_and(|cfg| cfg.enabled && template_uses_clip_vars(&cfg.template, &manifest.project.meta));
+
+    let project_text = if project_text_is_per_clip {
+        None
+    } else {
+        manifest
+            .project
+            .text
+            .as_ref()
+            .and_then(|cfg| resolve_project_text(cfg, &manifest.project.meta, total))
+    };
 
     let project_audio = manifest.project.audio.as_ref().map(|a| ResolvedAudio {
         track: resolve_path(manifest_dir, &a.track),
@@ -95,7 +123,7 @@ pub fn resolve_render_plan(manifest: &Manifest, manifest_dir: &Path) -> Result<R
     });
 
     let mut clips = Vec::with_capacity(total);
-    for (idx, clip) in enabled_clips.into_iter().enumerate() {
+    for (idx, clip) in active_clips.into_iter().enumerate() {
         let one_based = idx + 1;
         let src_path = resolve_path(manifest_dir, &clip.src);
         let kind = classify_media(&src_path).unwrap_or(MediaKind::Photo);
@@ -120,6 +148,15 @@ pub fn resolve_render_plan(manifest: &Manifest, manifest_dir: &Path) -> Result<R
             total,
         );
         let text = resolve_clip_text(&manifest.defaults.text, clip.text.as_ref(), &vars);
+        let clip_project_text = if project_text_is_per_clip {
+            manifest
+                .project
+                .text
+                .as_ref()
+                .and_then(|cfg| interpolate_text_config(cfg, &vars))
+        } else {
+            None
+        };
 
         clips.push(ResolvedClip {
             index: one_based,
@@ -127,13 +164,30 @@ pub fn resolve_render_plan(manifest: &Manifest, manifest_dir: &Path) -> Result<R
             src_path,
             kind,
             duration,
+            segment_duration: duration,
             trim_start,
             fit,
             ken_burns,
             audio,
             text,
+            project_text: clip_project_text,
             transition,
         });
+    }
+
+    // Add incoming/outgoing xfade transition handles so every clip retains its full clean `duration`.
+    for i in 0..clips.len() {
+        let incoming = if i > 0 && clips[i - 1].transition.kind.xfade_name().is_some() {
+            clips[i - 1].transition.duration
+        } else {
+            0.0
+        };
+        let outgoing = if i + 1 < clips.len() && clips[i].transition.kind.xfade_name().is_some() {
+            clips[i].transition.duration
+        } else {
+            0.0
+        };
+        clips[i].segment_duration = clips[i].duration + incoming + outgoing;
     }
 
     Ok(RenderPlan {
@@ -302,23 +356,140 @@ fn merge_ken_burns(base: &KenBurnsConfig, override_cfg: Option<&KenBurnsOverride
                 if let Some(direction) = patch.direction {
                     resolved.direction = direction;
                 }
+                if let Some(quality) = patch.quality {
+                    resolved.quality = quality;
+                }
             }
         }
     }
     resolved
 }
 
-/// Resolves transition config, clamping duration to `0.0` for hard cuts.
+/// Resolves transition config, clamping duration to `0.0` for hard cuts (`none`).
 fn merge_transition(base: &TransitionConfig, override_cfg: Option<&TransitionConfig>) -> ResolvedTransition {
     let chosen = override_cfg.unwrap_or(base);
     let duration = match chosen.kind {
-        TransitionType::Cut => 0.0,
-        TransitionType::Crossfade => chosen.duration.unwrap_or(0.3).max(0.0),
+        TransitionType::None => 0.0,
+        _ => chosen.duration.unwrap_or(0.3).max(0.0),
     };
     ResolvedTransition {
         kind: chosen.kind,
         duration,
     }
+}
+
+/// Returns `true` if `template` contains any `{placeholder}` that is not available at
+/// project scope (`_total` or keys in `project_meta`), meaning it must be resolved per clip.
+fn template_uses_clip_vars(template: &str, project_meta: &BTreeMap<String, String>) -> bool {
+    let mut chars = template.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '{' {
+            let mut key = String::new();
+            let mut closed = false;
+            for inner in chars.by_ref() {
+                if inner == '}' {
+                    closed = true;
+                    break;
+                }
+                key.push(inner);
+            }
+            let trimmed = key.trim();
+            if closed && !trimmed.is_empty() && trimmed != "_total" && !project_meta.contains_key(trimmed) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Computes the RGB negative of a foreground color with ~50% opacity (`0x80` alpha)
+/// so `boxed: true` always produces a contrasting backdrop automatically.
+pub fn invert_color_with_alpha(fg: &str) -> String {
+    let trimmed = fg.trim();
+    if trimmed.eq_ignore_ascii_case("white") {
+        return "#00000080".to_string();
+    }
+    if trimmed.eq_ignore_ascii_case("black") {
+        return "#FFFFFF80".to_string();
+    }
+
+    let hex = trimmed
+        .strip_prefix('#')
+        .or_else(|| trimmed.strip_prefix("0x"))
+        .or_else(|| trimmed.strip_prefix("0X"));
+
+    if let Some(h) = hex {
+        let rgb = if h.len() == 3 {
+            let mut bytes = [0u8; 3];
+            let ok = h.chars().enumerate().all(|(i, c)| {
+                if let Some(d) = c.to_digit(16) {
+                    bytes[i] = (d as u8) * 17;
+                    true
+                } else {
+                    false
+                }
+            });
+            ok.then_some(bytes)
+        } else if h.len() == 6 || h.len() == 8 {
+            let r = u8::from_str_radix(&h[0..2], 16).ok();
+            let g = u8::from_str_radix(&h[2..4], 16).ok();
+            let b = u8::from_str_radix(&h[4..6], 16).ok();
+            match (r, g, b) {
+                (Some(r), Some(g), Some(b)) => Some([r, g, b]),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        if let Some([r, g, b]) = rgb {
+            return format!("#{:02X}{:02X}{:02X}80", 255 - r, 255 - g, 255 - b);
+        }
+    }
+
+    "#00000080".to_string()
+}
+
+/// Resolves `boxed` / `box` settings on a `TextConfig` into an optional `ResolvedTextBox`.
+fn resolve_text_box(cfg: &TextConfig) -> Option<ResolvedTextBox> {
+    let fallback_padding = default_box_padding(cfg.font_size);
+    if let Some(box_cfg) = &cfg.box_cfg {
+        return Some(ResolvedTextBox {
+            color: box_cfg
+                .color
+                .clone()
+                .unwrap_or_else(|| invert_color_with_alpha(&cfg.color)),
+            padding: box_cfg.padding.unwrap_or(fallback_padding),
+        });
+    }
+    if cfg.boxed == Some(true) {
+        return Some(ResolvedTextBox {
+            color: invert_color_with_alpha(&cfg.color),
+            padding: fallback_padding,
+        });
+    }
+    None
+}
+
+/// Interpolates a `TextConfig` against `vars`, returning `None` if disabled or empty.
+fn interpolate_text_config(cfg: &TextConfig, vars: &BTreeMap<String, String>) -> Option<ResolvedText> {
+    if !cfg.enabled {
+        return None;
+    }
+    let content = interpolate_template(&cfg.template, vars);
+    if content.is_empty() {
+        return None;
+    }
+    let text_box = resolve_text_box(cfg);
+    Some(ResolvedText {
+        content,
+        position: cfg.position,
+        font: cfg.font.clone(),
+        font_size: cfg.font_size,
+        color: cfg.color.clone(),
+        margin: cfg.margin,
+        text_box,
+    })
 }
 
 /// Resolves optional project-level persistent text overlay.
@@ -327,23 +498,9 @@ fn resolve_project_text(
     project_meta: &BTreeMap<String, String>,
     total: usize,
 ) -> Option<ResolvedText> {
-    if !cfg.enabled {
-        return None;
-    }
     let mut vars = project_meta.clone();
     vars.insert("_total".to_string(), total.to_string());
-    let content = interpolate_template(&cfg.template, &vars);
-    if content.is_empty() {
-        return None;
-    }
-    Some(ResolvedText {
-        content,
-        position: cfg.position,
-        font: cfg.font.clone(),
-        font_size: cfg.font_size,
-        color: cfg.color.clone(),
-        margin: cfg.margin,
-    })
+    interpolate_text_config(cfg, &vars)
 }
 
 /// Deep-merges per-clip text override onto `defaults.text` and interpolates placeholders.
@@ -382,25 +539,16 @@ fn resolve_clip_text(
                 if let Some(margin) = patch.margin {
                     cfg.margin = margin;
                 }
+                if let Some(boxed) = patch.boxed {
+                    cfg.boxed = Some(boxed);
+                    cfg.box_cfg = None;
+                } else if let Some(box_cfg) = &patch.box_cfg {
+                    cfg.boxed = None;
+                    cfg.box_cfg = Some(box_cfg.clone());
+                }
             }
         }
     }
 
-    if !cfg.enabled {
-        return None;
-    }
-
-    let content = interpolate_template(&cfg.template, vars);
-    if content.is_empty() {
-        return None;
-    }
-
-    Some(ResolvedText {
-        content,
-        position: cfg.position,
-        font: cfg.font,
-        font_size: cfg.font_size,
-        color: cfg.color,
-        margin: cfg.margin,
-    })
+    interpolate_text_config(&cfg, vars)
 }

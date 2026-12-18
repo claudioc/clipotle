@@ -52,6 +52,7 @@ pub struct ProjectAudioConfig {
 pub struct DefaultsConfig {
     pub fit: FitMode,
     pub date_format: String,
+    #[serde(default)]
     pub transition: TransitionConfig,
     pub photo: PhotoDefaults,
     pub video: VideoDefaults,
@@ -76,12 +77,54 @@ pub struct TransitionConfig {
     pub duration: Option<f32>,
 }
 
+impl Default for TransitionConfig {
+    /// Defaults to hard cuts (`none`) when `defaults.transition` is omitted.
+    fn default() -> Self {
+        Self {
+            kind: TransitionType::None,
+            duration: None,
+        }
+    }
+}
+
 /// Transition types supported during Stage 2 assembly.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum TransitionType {
-    Cut,
+    #[serde(alias = "cut")]
+    None,
+    #[serde(alias = "fade")]
     Crossfade,
+    Fadeblack,
+    Fadewhite,
+    Dissolve,
+    Slideleft,
+    Slideright,
+    Wipeleft,
+    Wiperight,
+    Smoothleft,
+    Smoothright,
+    Zoomin,
+}
+
+impl TransitionType {
+    /// Returns the FFmpeg `xfade` transition name, or `None` for a hard cut (`none`).
+    pub fn xfade_name(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Crossfade => Some("fade"),
+            Self::Fadeblack => Some("fadeblack"),
+            Self::Fadewhite => Some("fadewhite"),
+            Self::Dissolve => Some("dissolve"),
+            Self::Slideleft => Some("slideleft"),
+            Self::Slideright => Some("slideright"),
+            Self::Wipeleft => Some("wipeleft"),
+            Self::Wiperight => Some("wiperight"),
+            Self::Smoothleft => Some("smoothleft"),
+            Self::Smoothright => Some("smoothright"),
+            Self::Zoomin => Some("zoomin"),
+        }
+    }
 }
 
 /// Default settings for photo clips.
@@ -91,12 +134,25 @@ pub struct PhotoDefaults {
     pub ken_burns: KenBurnsConfig,
 }
 
+/// Quality preset for Ken Burns `zoompan` rendering.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum KenBurnsQuality {
+    /// Faster 2x pre-upscale (can show slight sub-pixel wobble on slow zooms).
+    Normal,
+    /// Smooth 4x pre-upscale (capped at 8K) with bicubic downscaling.
+    #[default]
+    High,
+}
+
 /// Ken Burns motion effect configuration.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct KenBurnsConfig {
     pub enabled: bool,
     pub zoom: f32,
     pub direction: KenBurnsDirection,
+    #[serde(default)]
+    pub quality: KenBurnsQuality,
 }
 
 /// Direction of the Ken Burns zoom effect.
@@ -124,6 +180,15 @@ pub enum VideoAudioMode {
     Duck,
 }
 
+/// Custom background box styling for `drawtext`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TextBoxConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding: Option<u32>,
+}
+
 /// Full text overlay configuration for project-level or clip-level text.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TextConfig {
@@ -131,10 +196,18 @@ pub struct TextConfig {
     pub enabled: bool,
     pub template: String,
     pub position: TextPosition,
+    #[serde(default = "default_text_font")]
     pub font: String,
+    #[serde(default = "default_text_font_size")]
     pub font_size: u32,
+    #[serde(default = "default_text_color")]
     pub color: String,
+    #[serde(default = "default_text_margin")]
     pub margin: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boxed: Option<bool>,
+    #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
+    pub box_cfg: Option<TextBoxConfig>,
 }
 
 /// 3x3 cardinal grid positions for text overlays.
@@ -184,6 +257,8 @@ pub struct KenBurnsPatch {
     pub zoom: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<KenBurnsDirection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quality: Option<KenBurnsQuality>,
 }
 
 /// Supports either a boolean shorthand (`ken_burns: false`) or a partial config object.
@@ -211,6 +286,10 @@ pub struct TextPatch {
     pub color: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub margin: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boxed: Option<bool>,
+    #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
+    pub box_cfg: Option<TextBoxConfig>,
 }
 
 /// Supports `text: false`, `text: "template"`, or a partial config object.
@@ -227,7 +306,7 @@ pub enum TextOverride {
 pub struct ClipEntry {
     pub src: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
+    pub skip: Option<bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,6 +323,13 @@ pub struct ClipEntry {
     pub text: Option<TextOverride>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition: Option<TransitionConfig>,
+}
+
+impl ClipEntry {
+    /// Returns `true` when this clip is marked `skip: true`.
+    pub fn is_skipped(&self) -> bool {
+        self.skip == Some(true)
+    }
 }
 
 impl Manifest {
@@ -272,6 +358,7 @@ impl Manifest {
                         enabled: true,
                         zoom: 1.08,
                         direction: KenBurnsDirection::Auto,
+                        quality: KenBurnsQuality::High,
                     },
                 },
                 video: VideoDefaults {
@@ -286,6 +373,8 @@ impl Manifest {
                     font_size: 36,
                     color: "#FFFFFF".to_string(),
                     margin: 40,
+                    boxed: None,
+                    box_cfg: None,
                 },
             },
             clips,
@@ -316,6 +405,17 @@ impl Manifest {
             bail!("defaults.video.duration must be greater than 0");
         }
 
+        if let Some(proj_text) = &self.project.text
+            && proj_text.boxed.is_some()
+            && proj_text.box_cfg.is_some()
+        {
+            bail!("project.text cannot specify both 'boxed' and 'box'");
+        }
+
+        if self.defaults.text.boxed.is_some() && self.defaults.text.box_cfg.is_some() {
+            bail!("defaults.text cannot specify both 'boxed' and 'box'");
+        }
+
         // `project.meta` is strictly for user-defined variables; leading `_` is forbidden.
         for key in self.project.meta.keys() {
             if key.starts_with('_') {
@@ -339,6 +439,12 @@ impl Manifest {
                 && trim_start < 0.0
             {
                 bail!("clips[{idx}].trim_start must be >= 0");
+            }
+            if let Some(TextOverride::Patch(patch)) = &clip.text
+                && patch.boxed.is_some()
+                && patch.box_cfg.is_some()
+            {
+                bail!("clips[{idx}].text ({}) cannot specify both 'boxed' and 'box'", clip.src);
             }
             for key in clip.meta.keys() {
                 if key.starts_with('_') && !ALLOWED_AUTO_META_KEYS.contains(&key.as_str()) {
@@ -375,6 +481,22 @@ fn validate_resolution(res: &str) -> Result<()> {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_text_font() -> String {
+    "Helvetica".to_string()
+}
+
+fn default_text_font_size() -> u32 {
+    26
+}
+
+fn default_text_color() -> String {
+    "#FFFFFF".to_string()
+}
+
+fn default_text_margin() -> u32 {
+    40
 }
 
 fn default_audio_volume() -> f32 {

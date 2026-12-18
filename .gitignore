@@ -1,5 +1,6 @@
 /target
 .DS_Store
+.clipotle-cache/
 out/
 *.mp4
 clipotle.yaml

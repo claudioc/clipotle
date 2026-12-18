@@ -7,6 +7,8 @@ use std::path::PathBuf;
 #[command(
     name = "clipotle",
     version,
+    before_help = concat!("clipotle v", env!("CARGO_PKG_VERSION")),
+    after_help = "Copyright (c) 2026 Claudio Cicali (MIT License)",
     about = "Declarative CLI video assembler powered by FFmpeg",
     long_about = "Generate and render reproducible photo/video montage projects from a declarative clipotle.yaml manifest."
 )]
@@ -91,6 +93,14 @@ pub struct RenderArgs {
     /// Open the rendered video in the default system player when finished.
     #[arg(long)]
     pub open: bool,
+
+    /// Ignore cached Stage 1 segments and re-render all clips from scratch.
+    #[arg(long = "no-cache")]
+    pub no_cache: bool,
+
+    /// Overwrite the output video if it already exists (previews always overwrite).
+    #[arg(short, long)]
+    pub force: bool,
 
     /// Number of parallel worker jobs for Stage 1 rendering.
     #[arg(short = 'j', long, value_name = "N")]

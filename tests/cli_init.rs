@@ -16,6 +16,8 @@ fn cli_help_displays_subcommands_and_flags() {
     let output = clipotle_cmd().arg("--help").output().unwrap();
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(&format!("clipotle v{}", env!("CARGO_PKG_VERSION"))));
+    assert!(stdout.contains("MIT License"));
     assert!(stdout.contains("init"));
     assert!(stdout.contains("render"));
 
@@ -98,8 +100,9 @@ fn init_generates_manifest_and_respects_overwrite_guard() {
 
     let raw = fs::read_to_string(&out_yaml).unwrap();
     assert!(raw.contains("# crop | blur-pillarbox | pad"));
-    assert!(raw.contains("# cut | crossfade"));
+    assert!(raw.contains("# none | crossfade | fadeblack"));
     assert!(raw.contains("# auto | in | out"));
+    assert!(raw.contains("# high | normal"));
     assert!(raw.contains("# none | keep | duck"));
     assert!(raw.contains("# NW | N | NE | W | C | E | SW | S | SE"));
     let manifest: Manifest = serde_yml::from_str(&raw).unwrap();
@@ -170,7 +173,7 @@ fn manifest_rejects_unknown_or_builtin_underscore_keys_in_clip_meta() {
 
     let valid_clip = ClipEntry {
         src: "media/a.jpg".to_string(),
-        enabled: None,
+        skip: None,
         meta: meta.clone(),
         duration: None,
         fit: None,
@@ -216,10 +219,6 @@ project:
   text:
     template: "{trip}"
     position: center
-    font: Inter
-    font_size: 28
-    color: "#FFFFFF"
-    margin: 40
 defaults:
   fit: blur-pillarbox
   date_format: "%d %b %Y"
@@ -253,7 +252,12 @@ clips:
 
     let manifest: Manifest = serde_yml::from_str(yaml).unwrap();
     manifest.validate().unwrap();
-    assert_eq!(manifest.project.text.unwrap().position, TextPosition::C);
+    let proj_text = manifest.project.text.unwrap();
+    assert_eq!(proj_text.position, TextPosition::C);
+    assert_eq!(proj_text.font, "Helvetica");
+    assert_eq!(proj_text.font_size, 26);
+    assert_eq!(proj_text.color, "#FFFFFF");
+    assert_eq!(proj_text.margin, 40);
     assert_eq!(manifest.defaults.text.position, TextPosition::SE);
     assert_eq!(
         manifest.clips[0].ken_burns,

@@ -32,7 +32,7 @@ Adopt **YAML** (`clipotle.yaml`) with a versioned, three-section structure: `pro
   - `ken_burns: false` is equivalent to `ken_burns: { enabled: false }`.
   - `text: false` is equivalent to `text: { enabled: false }`.
   - `text: "Custom {_location}"` is equivalent to `text: { enabled: true, template: "Custom {_location}" }`.
-- **Non-destructive exclusion:** `enabled: false` skips a clip during rendering without removing its entry or metadata.
+- **Non-destructive exclusion:** `skip: true` skips a clip during rendering without removing its entry or metadata.
 
 ### 3. Text Overlays and Cardinal Positioning
 
@@ -41,6 +41,8 @@ Adopt **YAML** (`clipotle.yaml`) with a versioned, three-section structure: `pro
   - With hard cuts (`concat -c copy`), `project.text` can be baked in during Stage 1 to avoid re-encoding in Stage 2.
   - With crossfades, `project.text` should be composited so it does not fade in and out across transitions.
 - **Positions:** both `project.text.position` and clip `text.position` use a 3x3 cardinal grid: `NW`, `N`, `NE`, `W`, `C` (or `center`), `E`, `SW`, `S`, `SE`, combined with a configurable `margin` in pixels.
+- **Optional text background box:** `text` supports either `boxed: true` (shorthand using default padding `font_size / 3` and the automatic RGB negative of the foreground text `color` at 50% opacity, e.g. `#FFFFFF` -> `#00000080`) or `box: { color, padding }` for custom styling. Setting both `boxed` and `box` on the same text block raises a validation error.
+- **Transitions:** `defaults.transition` is optional (defaulting to `none`). `transition.type` accepts `none` (alias `cut`), `crossfade` (alias `fade`), or built-in FFmpeg `xfade` styles (`fadeblack`, `fadewhite`, `dissolve`, `slideleft`, `slideright`, `wipeleft`, `wiperight`, `smoothleft`, `smoothright`, `zoomin`).
 
 ### 4. Template Placeholders and `_` Naming Convention
 
@@ -88,7 +90,7 @@ defaults:
   fit: blur-pillarbox         # crop | blur-pillarbox | pad
   date_format: "%d %b %Y"
   transition:
-    type: crossfade           # cut | crossfade
+    type: crossfade           # none | crossfade | fadeblack | fadewhite | dissolve | slideleft | slideright | wipeleft | wiperight | smoothleft | smoothright | zoomin
     duration: 0.3
   photo:
     duration: 2.5
@@ -136,7 +138,7 @@ clips:
       type: cut
 
   - src: media/IMG_0020.jpg
-    enabled: false
+    skip: true
 ```
 
 ## Consequences

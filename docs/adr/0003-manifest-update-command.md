@@ -6,7 +6,7 @@
 
 ## Context
 
-Users often add new photos or video clips to an existing project directory after they have already generated and customized `clipotle.yaml` (captions, custom `text`, `ken_burns` overrides, `trim_start`, `enabled: false`, etc.).
+Users often add new photos or video clips to an existing project directory after they have already generated and customized `clipotle.yaml` (captions, custom `text`, `ken_burns` overrides, `trim_start`, `skip: true`, etc.).
 
 If `clipotle init` silently overwrote an existing manifest, those manual edits would be lost. On the other hand, overloading `init` with implicit merge logic makes its behavior harder to predict.
 
@@ -18,5 +18,5 @@ If `clipotle init` silently overwrote an existing manifest, those manual edits w
 ## Open Questions (to be designed later)
 
 - **Insertion order:** how newly discovered clips should be placed (chronological insertion vs appending at the end when the user manually reordered clips).
-- **Removed files:** whether missing files on disk should be flagged, disabled (`enabled: false`), or removed.
+- **Removed files:** whether missing files on disk should be flagged, skipped (`skip: true`), or removed.
 - **Metadata refresh:** whether `update` should leave existing `meta` untouched or offer a flag to re-extract EXIF/`ffprobe` fields.

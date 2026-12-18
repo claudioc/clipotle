@@ -58,10 +58,22 @@ pub fn build_drawtext_filter(
     let escaped_file = escape_filter_value(&text_file_path.to_string_lossy());
     let color = normalize_ffmpeg_color(&text.color);
 
-    Ok(format!(
-        "drawtext={font_arg}:textfile='{escaped_file}':reload=0:fontsize={}:fontcolor={color}:x={x}:y={y}:shadowcolor=black@0.65:shadowx=2:shadowy=2",
+    let mut filter = format!(
+        "drawtext={font_arg}:textfile='{escaped_file}':reload=0:fontsize={}:fontcolor={color}:x={x}:y={y}",
         text.font_size
-    ))
+    );
+
+    if let Some(b) = &text.text_box {
+        let box_color = normalize_ffmpeg_color(&b.color);
+        filter.push_str(&format!(
+            ":box=1:boxcolor={box_color}:boxborderw={}",
+            b.padding
+        ));
+    } else {
+        filter.push_str(":shadowcolor=black@0.65:shadowx=2:shadowy=2");
+    }
+
+    Ok(filter)
 }
 
 /// Builds a centered `drawtext` filter displaying the placeholder clip number (e.g. `#1 / 10`)
