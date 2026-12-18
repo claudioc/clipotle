@@ -20,6 +20,7 @@ Before making architectural changes, read the ADRs in `docs/adr/`:
 - `src/doctor.rs`: Environment, manifest, file readability, font (`fc-match`), and output writability diagnostics.
 - `src/resolve.rs`: Deep-merge of `defaults` + per-clip overrides, `{placeholder}` interpolation, and transition handle calculation.
 - `src/render/`: Two-stage FFmpeg pipeline (`stage1.rs`, `cache.rs`, `drawtext.rs`, `progress.rs`, `mod.rs`).
+- `skills/clipotle/SKILL.md`: Portable Agent Skill guiding AI agents to interactively build and render `clipotle.yaml` projects.
 - `tests/`: Integration tests (`cli_init.rs`, `cli_doctor.rs`, `cli_render_preview.rs`).
 
 ## Build & Test Commands
@@ -35,9 +36,10 @@ cargo run -- --help
 - **English only:** everything committed to the repository (code, comments, documentation, `TODO.md`, ADRs, commit messages) must be written in English.
 - **Function comments:** every non-trivial function must have a concise English comment explaining its purpose and any non-obvious behavior.
 - **No em-dashes in prose:** avoid em-dashes in documentation and comments; use commas, colons, or parentheses instead.
-- **Keep `README.md` in sync:** any change to user-facing functionality (build steps, CLI flags, manifest options, test commands, new features) must be documented in `README.md` in the same change.
+- **Keep `README.md` and `skills/clipotle/SKILL.md` in sync:** any change to user-facing functionality (build steps, CLI flags, manifest schema, enum values, validation rules, test commands, new features) must be documented in `README.md` AND reflected in `skills/clipotle/SKILL.md` in the same change so downstream AI agents always have accurate instructions.
 - **Manifest compatibility & validation:**
   - Keep `version: 1` manifests backward-compatible whenever adding optional fields (use `#[serde(default)]`).
+  - Keep `#[derive(JsonSchema)]` on all manifest types so `clipotle schema` always stays in sync with the Rust structs.
   - Leading `_` keys in `meta` are reserved for `clipotle` (`project.meta` forbids `_`; `clips[].meta` allows only known auto-extracted metadata keys).
 - **FFmpeg pipeline invariants:**
   - Always cap `-threads`, `-filter_threads`, and `-filter_complex_threads` per worker process to prevent CPU/thread oversubscription.

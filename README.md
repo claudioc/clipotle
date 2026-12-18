@@ -45,6 +45,7 @@ Validate a manifest and environment before rendering:
 ```bash
 cargo run doctor                 # defaults to ./clipotle.yaml
 cargo run doctor path/to/proj.yaml
+cargo run doctor --json          # structured JSON output for scripts / AI agents
 ```
 
 `doctor` verifies `ffmpeg` and `ffprobe` versions (including `drawtext` filter support and available H.264 encoders such as `libx264` / `h264_videotoolbox`), checks that the YAML manifest exists and passes schema validation, verifies that all enabled clip sources (and optional background audio track) are readable, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
@@ -69,6 +70,17 @@ Encoding settings (`resolution`, `fps`, `encoder`, and `preset`) are configured 
 
 - `encoder`: `auto` (default, prefers `videotoolbox` when available and falls back to `x264`), `x264` (portable software encoding at CRF 18), or `videotoolbox` (macOS hardware encoding at `-q:v 70` for faster renders with ~20-40% larger files).
 - `preset`: `fast`, `medium` (default), or `slow` (used by `x264`; trades encoding speed vs file size while keeping visual quality consistent at CRF 18).
+
+Export the JSON Schema for `clipotle.yaml` (useful for IDE autocompletion with `yaml-language-server` and AI agents):
+
+```bash
+cargo run schema                         # print JSON Schema to stdout
+cargo run schema -o clipotle.schema.json # write JSON Schema to file
+```
+
+## Using with AI Agents
+
+`clipotle` ships with a portable Agent Skill at [skills/clipotle/SKILL.md](skills/clipotle/SKILL.md) (compatible with Antigravity, Claude Code, Codex, Cursor, and Gemini CLI). Point your agent at that skill to have it interview you, run `clipotle init`, customize `clipotle.yaml`, verify with `clipotle doctor --json`, preview with `--preview`, and render your final video.
 
 ## Running Tests
 

@@ -1,4 +1,5 @@
 use anyhow::{Result, bail};
+use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -15,7 +16,7 @@ pub const ALLOWED_AUTO_META_KEYS: &[&str] = &[
 ];
 
 /// Top-level representation of `clipotle.yaml` (see ADR-0002).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct Manifest {
     pub version: u32,
     pub project: ProjectConfig,
@@ -24,7 +25,7 @@ pub struct Manifest {
 }
 
 /// Output-level settings applied once to the final rendered video.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct ProjectConfig {
     pub output: String,
     #[serde(default)]
@@ -38,7 +39,7 @@ pub struct ProjectConfig {
 }
 
 /// Video encoding settings grouped under `project.encoding`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct EncodingConfig {
     #[serde(default = "default_resolution")]
     pub resolution: String,
@@ -62,7 +63,7 @@ impl Default for EncodingConfig {
 }
 
 /// H.264 video encoder selection.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum VideoEncoder {
     /// Automatically prefer hardware encoding (`h264_videotoolbox`) when available, else `libx264` (default).
@@ -75,7 +76,7 @@ pub enum VideoEncoder {
 }
 
 /// Speed/compression preset for `libx264` (visual quality stays constant at CRF 18).
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum EncoderPreset {
     Fast,
@@ -96,7 +97,7 @@ impl EncoderPreset {
 }
 
 /// Optional background music configuration at the project level.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct ProjectAudioConfig {
     pub track: String,
     #[serde(default = "default_audio_volume")]
@@ -106,7 +107,7 @@ pub struct ProjectAudioConfig {
 }
 
 /// Default settings inherited by every clip and overridable per clip.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct DefaultsConfig {
     pub fit: FitMode,
     pub date_format: String,
@@ -118,7 +119,7 @@ pub struct DefaultsConfig {
 }
 
 /// Canvas fitting strategy for media whose aspect ratio differs from `project.resolution`.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum FitMode {
     Crop,
@@ -127,7 +128,7 @@ pub enum FitMode {
 }
 
 /// Transition configuration between adjacent clips.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct TransitionConfig {
     #[serde(rename = "type")]
     pub kind: TransitionType,
@@ -146,7 +147,7 @@ impl Default for TransitionConfig {
 }
 
 /// Transition types supported during Stage 2 assembly.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum TransitionType {
     #[serde(alias = "cut")]
@@ -186,14 +187,14 @@ impl TransitionType {
 }
 
 /// Default settings for photo clips.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct PhotoDefaults {
     pub duration: f32,
     pub ken_burns: KenBurnsConfig,
 }
 
 /// Quality preset for Ken Burns `zoompan` rendering.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum KenBurnsQuality {
     /// Faster 2x pre-upscale (can show slight sub-pixel wobble on slow zooms).
@@ -204,7 +205,7 @@ pub enum KenBurnsQuality {
 }
 
 /// Ken Burns motion effect configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct KenBurnsConfig {
     pub enabled: bool,
     pub zoom: f32,
@@ -214,7 +215,7 @@ pub struct KenBurnsConfig {
 }
 
 /// Direction of the Ken Burns zoom effect.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum KenBurnsDirection {
     Auto,
@@ -223,14 +224,14 @@ pub enum KenBurnsDirection {
 }
 
 /// Default settings for video clips.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct VideoDefaults {
     pub duration: f32,
     pub audio: VideoAudioMode,
 }
 
 /// Handling of original audio tracks on video clips.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum VideoAudioMode {
     None,
@@ -239,7 +240,7 @@ pub enum VideoAudioMode {
 }
 
 /// Custom background box styling for `drawtext`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct TextBoxConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
@@ -248,7 +249,7 @@ pub struct TextBoxConfig {
 }
 
 /// Full text overlay configuration for project-level or clip-level text.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct TextConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -269,7 +270,7 @@ pub struct TextConfig {
 }
 
 /// 3x3 cardinal grid positions for text overlays.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema, PartialEq, Eq)]
 pub enum TextPosition {
     NW,
     N,
@@ -307,7 +308,7 @@ impl<'de> Deserialize<'de> for TextPosition {
 }
 
 /// Partial override for Ken Burns settings on an individual clip.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct KenBurnsPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
@@ -320,7 +321,7 @@ pub struct KenBurnsPatch {
 }
 
 /// Supports either a boolean shorthand (`ken_burns: false`) or a partial config object.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(untagged)]
 pub enum KenBurnsOverride {
     Enabled(bool),
@@ -328,7 +329,7 @@ pub enum KenBurnsOverride {
 }
 
 /// Partial override for text overlay settings on an individual clip.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct TextPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
@@ -351,7 +352,7 @@ pub struct TextPatch {
 }
 
 /// Supports `text: false`, `text: "template"`, or a partial config object.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(untagged)]
 pub enum TextOverride {
     Enabled(bool),
@@ -360,7 +361,7 @@ pub enum TextOverride {
 }
 
 /// Single media entry in `clips`, with optional metadata and per-clip overrides.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct ClipEntry {
     pub src: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -391,6 +392,12 @@ impl ClipEntry {
 }
 
 impl Manifest {
+    /// Generates a pretty-printed JSON Schema describing the `clipotle.yaml` manifest format.
+    pub fn json_schema_string() -> Result<String> {
+        let schema = schema_for!(Manifest);
+        Ok(serde_json::to_string_pretty(&schema)?)
+    }
+
     /// Creates a starter manifest with sensible defaults and the given list of clips.
     pub fn with_defaults(clips: Vec<ClipEntry>) -> Self {
         Self {

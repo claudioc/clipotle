@@ -31,3 +31,11 @@
 - [x] Teach `clipotle doctor` to detect and report available hardware encoders (`ffmpeg -encoders`)
 - [x] Include encoder/preset settings in the Stage 1 cache key and bump `CACHE_SCHEMA_VERSION`
 - [x] Document encoder options and tradeoffs (speed vs file size) in `README.md`
+
+## Milestone 4: Agent-Friendly Tooling (`SKILL.md`, `schema`, `doctor --json`)
+
+- [x] Add `clipotle schema [-o <path>]` subcommand generating JSON Schema from `Manifest` structs via `schemars`
+- [x] Add `--json` output mode to `clipotle doctor` for structured machine-readable diagnostics
+- [x] Create portable Agent Skill in `skills/clipotle/SKILL.md` for interactive video creation workflows
+- [x] Update `AGENTS.md` to require keeping `skills/clipotle/SKILL.md` in sync with schema/CLI changes
+- [x] Add integration tests for `schema` and `doctor --json` and document them in `README.md`

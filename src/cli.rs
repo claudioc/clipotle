@@ -28,6 +28,9 @@ pub enum Commands {
 
     /// Render a video from a clipotle.yaml project manifest.
     Render(RenderArgs),
+
+    /// Print the JSON Schema for clipotle.yaml (for IDE autocompletion and AI agents).
+    Schema(SchemaArgs),
 }
 
 /// Media type filter for `clipotle init`.
@@ -76,6 +79,18 @@ pub struct DoctorArgs {
     /// Path to the clipotle.yaml manifest file.
     #[arg(default_value = "clipotle.yaml")]
     pub manifest: PathBuf,
+
+    /// Emit structured JSON diagnostics instead of human-readable text.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for the `schema` subcommand.
+#[derive(Debug, Args)]
+pub struct SchemaArgs {
+    /// Optional file path to write the JSON Schema to (prints to stdout when omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
 }
 
 /// Arguments for the `render` subcommand.

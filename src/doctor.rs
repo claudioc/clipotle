@@ -2,84 +2,183 @@ use crate::cli::DoctorArgs;
 use crate::manifest::{Manifest, TextOverride, VideoEncoder};
 use crate::render::resolve_video_encoder;
 use anyhow::{Context, Result, bail};
+use serde::Serialize;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Single diagnostic check item for structured `--json` output.
+#[derive(Debug, Serialize)]
+struct DoctorCheck {
+    status: &'static str,
+    name: String,
+    message: String,
+}
+
+/// Top-level structured report emitted by `clipotle doctor --json`.
+#[derive(Debug, Serialize)]
+struct DoctorReport {
+    ok: bool,
+    checks: Vec<DoctorCheck>,
+}
+
+/// Collects diagnostic checks and either prints them live or emits JSON at the end.
+struct Reporter {
+    json: bool,
+    all_ok: bool,
+    checks: Vec<DoctorCheck>,
+}
+
+impl Reporter {
+    fn new(json: bool) -> Self {
+        Self {
+            json,
+            all_ok: true,
+            checks: Vec::new(),
+        }
+    }
+
+    fn ok(&mut self, name: impl Into<String>, message: impl Into<String>) {
+        let msg = message.into();
+        if !self.json {
+            println!("[OK] {msg}");
+        }
+        self.checks.push(DoctorCheck {
+            status: "ok",
+            name: name.into(),
+            message: msg,
+        });
+    }
+
+    fn warn(&mut self, name: impl Into<String>, message: impl Into<String>) {
+        let msg = message.into();
+        if !self.json {
+            println!("[WARN] {msg}");
+        }
+        self.checks.push(DoctorCheck {
+            status: "warn",
+            name: name.into(),
+            message: msg,
+        });
+    }
+
+    fn fail(&mut self, name: impl Into<String>, message: impl Into<String>) {
+        let msg = message.into();
+        self.all_ok = false;
+        if !self.json {
+            println!("[FAIL] {msg}");
+        }
+        self.checks.push(DoctorCheck {
+            status: "fail",
+            name: name.into(),
+            message: msg,
+        });
+    }
+
+    /// Finalizes the report, printing JSON when `--json` is enabled or a summary line otherwise.
+    fn finish(self, print_summary: bool) -> bool {
+        if self.json {
+            let report = DoctorReport {
+                ok: self.all_ok,
+                checks: self.checks,
+            };
+            if let Ok(serialized) = serde_json::to_string_pretty(&report) {
+                println!("{serialized}");
+            }
+        } else if print_summary {
+            if self.all_ok {
+                println!("All checks passed, ready to proceed!");
+            } else {
+                println!("Doctor found issues; fix the items above before rendering.");
+            }
+        }
+        self.all_ok
+    }
+}
+
 /// Executes `clipotle doctor`: checks external tools first, then validates the manifest,
-/// clip readability, and output directory writability.
-/// Prints a structured diagnostic report and returns `true` only if every check passed.
+/// clip readability, configured fonts, and output directory writability.
+/// Prints a structured diagnostic report (or JSON with `--json`) and returns `true` only if every check passed.
 pub fn run_doctor(args: &DoctorArgs) -> bool {
-    let mut all_ok = true;
+    let mut rep = Reporter::new(args.json);
 
     // 1. Check external tools first so environment diagnostics always run even without a manifest.
     let mut ffmpeg_ok = false;
     for tool in ["ffmpeg", "ffprobe"] {
         match check_tool_version(tool) {
             Ok(version) => {
-                println!("[OK] {tool}: {version}");
+                rep.ok(tool, format!("{tool}: {version}"));
                 if tool == "ffmpeg" {
                     ffmpeg_ok = true;
                 }
             }
-            Err(err) => {
-                println!("[FAIL] {tool}: {err}");
-                all_ok = false;
-            }
+            Err(err) => rep.fail(tool, format!("{tool}: {err}")),
         }
     }
 
     let mut available_encoders: Vec<String> = Vec::new();
     if ffmpeg_ok {
         match check_ffmpeg_filter("drawtext") {
-            Ok(()) => println!("[OK] ffmpeg filter 'drawtext' is available."),
-            Err(err) => {
-                println!("[FAIL] {err}");
-                all_ok = false;
-            }
+            Ok(()) => rep.ok("ffmpeg_drawtext", "ffmpeg filter 'drawtext' is available."),
+            Err(err) => rep.fail("ffmpeg_drawtext", err.to_string()),
         }
         match detect_h264_encoders() {
             Ok(encs) => {
                 if encs.is_empty() {
-                    println!("[FAIL] ffmpeg has no supported H.264 encoder (libx264 / h264_videotoolbox).");
-                    all_ok = false;
+                    rep.fail(
+                        "ffmpeg_encoders",
+                        "ffmpeg has no supported H.264 encoder (libx264 / h264_videotoolbox).",
+                    );
                 } else {
-                    println!("[OK] ffmpeg H.264 encoders: {}", encs.join(", "));
+                    rep.ok(
+                        "ffmpeg_encoders",
+                        format!("ffmpeg H.264 encoders: {}", encs.join(", ")),
+                    );
                     available_encoders = encs;
                 }
             }
-            Err(err) => {
-                println!("[WARN] Could not query ffmpeg encoders: {err}");
-            }
+            Err(err) => rep.warn(
+                "ffmpeg_encoders",
+                format!("Could not query ffmpeg encoders: {err}"),
+            ),
         }
     }
 
     // 2. Check manifest existence and readability.
     if !args.manifest.exists() {
-        println!(
-            "[FAIL] Configuration file '{}' is missing and cannot be validated.",
-            args.manifest.display()
+        rep.fail(
+            "manifest",
+            format!(
+                "Configuration file '{}' is missing and cannot be validated.",
+                args.manifest.display()
+            ),
         );
-        return false;
+        return rep.finish(false);
     }
     if !args.manifest.is_file() {
-        println!(
-            "[FAIL] Configuration path '{}' is not a file and cannot be validated.",
-            args.manifest.display()
+        rep.fail(
+            "manifest",
+            format!(
+                "Configuration path '{}' is not a file and cannot be validated.",
+                args.manifest.display()
+            ),
         );
-        return false;
+        return rep.finish(false);
     }
 
     let raw = match fs::read_to_string(&args.manifest) {
         Ok(content) => content,
         Err(err) => {
-            println!(
-                "[FAIL] Configuration file '{}' could not be read: {err}",
-                args.manifest.display()
+            rep.fail(
+                "manifest",
+                format!(
+                    "Configuration file '{}' could not be read: {err}",
+                    args.manifest.display()
+                ),
             );
-            return false;
+            return rep.finish(false);
         }
     };
 
@@ -87,79 +186,87 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
     let manifest: Manifest = match serde_yml::from_str(&raw) {
         Ok(m) => m,
         Err(err) => {
-            println!(
-                "[FAIL] Configuration file '{}' contains invalid YAML: {err}",
-                args.manifest.display()
+            rep.fail(
+                "manifest",
+                format!(
+                    "Configuration file '{}' contains invalid YAML: {err}",
+                    args.manifest.display()
+                ),
             );
-            return false;
+            return rep.finish(false);
         }
     };
 
     if let Err(err) = manifest.validate() {
-        println!(
-            "[FAIL] Configuration file '{}' failed validation: {err}",
-            args.manifest.display()
+        rep.fail(
+            "manifest",
+            format!(
+                "Configuration file '{}' failed validation: {err}",
+                args.manifest.display()
+            ),
         );
-        return false;
+        return rep.finish(false);
     }
-    println!(
-        "[OK] Manifest '{}' is valid (version {}).",
-        args.manifest.display(),
-        manifest.version
+    rep.ok(
+        "manifest",
+        format!(
+            "Manifest '{}' is valid (version {}).",
+            args.manifest.display(),
+            manifest.version
+        ),
     );
 
     if manifest.project.encoding.encoder == VideoEncoder::Videotoolbox
         && !available_encoders.iter().any(|e| e == "h264_videotoolbox")
     {
-        println!(
-            "[FAIL] Manifest requests encoder 'videotoolbox', but 'h264_videotoolbox' is not available in ffmpeg."
+        rep.fail(
+            "video_encoder",
+            "Manifest requests encoder 'videotoolbox', but 'h264_videotoolbox' is not available in ffmpeg.",
         );
-        all_ok = false;
     } else if ffmpeg_ok {
         match resolve_video_encoder(
             manifest.project.encoding.encoder,
             manifest.project.encoding.preset,
         ) {
-            Ok(resolved) => println!(
-                "[OK] Selected video encoder: {} (configured: {:?}).",
-                resolved.display_name(),
-                manifest.project.encoding.encoder
+            Ok(resolved) => rep.ok(
+                "video_encoder",
+                format!(
+                    "Selected video encoder: {} (configured: {:?}).",
+                    resolved.display_name(),
+                    manifest.project.encoding.encoder
+                ),
             ),
-            Err(err) => {
-                println!("[FAIL] {err}");
-                all_ok = false;
-            }
+            Err(err) => rep.fail("video_encoder", err.to_string()),
         }
     }
 
     let manifest_dir = match resolve_manifest_dir(&args.manifest) {
         Ok(dir) => dir,
         Err(err) => {
-            println!("[FAIL] Could not resolve manifest directory: {err}");
-            return false;
+            rep.fail(
+                "manifest_dir",
+                format!("Could not resolve manifest directory: {err}"),
+            );
+            return rep.finish(false);
         }
     };
 
     // 4. Check source directories and clip files readability.
     match check_sources(&manifest, &manifest_dir) {
-        Ok((active, skipped)) => println!(
-            "[OK] Source files readable: {active} clip(s) to process ({skipped} skipped)."
+        Ok((active, skipped)) => rep.ok(
+            "sources",
+            format!("Source files readable: {active} clip(s) to process ({skipped} skipped)."),
         ),
-        Err(err) => {
-            println!("[FAIL] {err}");
-            all_ok = false;
-        }
+        Err(err) => rep.fail("sources", err.to_string()),
     }
 
     // 5. Check fonts referenced by enabled text overlays.
     for font in collect_used_fonts(&manifest) {
+        let check_name = format!("font:{font}");
         match check_font_availability(&font, &manifest_dir) {
-            FontCheck::Ok(resolved) => println!("[OK] Font '{font}' -> '{resolved}'"),
-            FontCheck::Warn(msg) => println!("[WARN] {msg}"),
-            FontCheck::Fail(msg) => {
-                println!("[FAIL] {msg}");
-                all_ok = false;
-            }
+            FontCheck::Ok(resolved) => rep.ok(check_name, format!("Font '{font}' -> '{resolved}'")),
+            FontCheck::Warn(msg) => rep.warn(check_name, msg),
+            FontCheck::Fail(msg) => rep.fail(check_name, msg),
         }
     }
 
@@ -170,24 +277,18 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(&manifest_dir);
     match check_dir_writable(output_dir) {
-        Ok(writable_target) => println!(
-            "[OK] Output directory '{}' is writable (checked '{}').",
-            output_dir.display(),
-            writable_target.display()
+        Ok(writable_target) => rep.ok(
+            "output_dir",
+            format!(
+                "Output directory '{}' is writable (checked '{}').",
+                output_dir.display(),
+                writable_target.display()
+            ),
         ),
-        Err(err) => {
-            println!("[FAIL] {err}");
-            all_ok = false;
-        }
+        Err(err) => rep.fail("output_dir", err.to_string()),
     }
 
-    if all_ok {
-        println!("All checks passed, ready to proceed!");
-    } else {
-        println!("Doctor found issues; fix the items above before rendering.");
-    }
-
-    all_ok
+    rep.finish(true)
 }
 
 /// Verifies that all non-skipped clip sources, their parent directories, and any configured

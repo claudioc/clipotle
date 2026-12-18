@@ -259,3 +259,33 @@ fn doctor_fails_when_configured_font_is_missing() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("[FAIL] Font 'DefinitelyNotARealFontXYZ123' not found"));
 }
+
+#[test]
+fn doctor_json_emits_structured_report() {
+    let tmp = TempDir::new().unwrap();
+    let missing = tmp.path().join("clipotle.yaml");
+
+    let output = clipotle_cmd()
+        .args(["doctor", "--json", missing.to_str().unwrap()])
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(parsed["ok"], serde_json::Value::Bool(false));
+    let checks = parsed["checks"].as_array().unwrap();
+    assert!(checks.iter().any(|c| c["name"] == "manifest" && c["status"] == "fail"));
+}
+
+#[test]
+fn schema_subcommand_outputs_valid_json_schema() {
+    let output = clipotle_cmd().arg("schema").output().unwrap();
+    assert!(output.status.success());
+
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(parsed["title"], "Manifest");
+    let defs = parsed["definitions"].as_object().unwrap();
+    assert!(defs.contains_key("EncodingConfig"));
+    assert!(defs.contains_key("TransitionType"));
+    assert!(defs.contains_key("TextPosition"));
+}
