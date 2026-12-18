@@ -1,6 +1,6 @@
 use crate::manifest::{
-    ClipEntry, FitMode, KenBurnsConfig, KenBurnsOverride, Manifest, TextConfig, TextOverride,
-    TextPosition, TransitionConfig, TransitionType, VideoAudioMode,
+    ClipEntry, EncoderPreset, FitMode, KenBurnsConfig, KenBurnsOverride, Manifest, TextConfig,
+    TextOverride, TextPosition, TransitionConfig, TransitionType, VideoAudioMode, VideoEncoder,
 };
 use crate::media::{MediaKind, classify_media};
 use anyhow::{Result, bail};
@@ -14,6 +14,8 @@ pub struct RenderPlan {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    pub encoder: VideoEncoder,
+    pub preset: EncoderPreset,
     pub output_path: PathBuf,
     pub project_text: Option<ResolvedText>,
     pub project_audio: Option<ResolvedAudio>,
@@ -85,7 +87,7 @@ pub struct ResolvedClip {
 pub fn resolve_render_plan(manifest: &Manifest, manifest_dir: &Path) -> Result<RenderPlan> {
     manifest.validate()?;
 
-    let (width, height) = parse_resolution(&manifest.project.resolution)?;
+    let (width, height) = parse_resolution(&manifest.project.encoding.resolution)?;
     let output_path = resolve_path(manifest_dir, &manifest.project.output);
 
     let active_clips: Vec<&ClipEntry> = manifest
@@ -193,7 +195,9 @@ pub fn resolve_render_plan(manifest: &Manifest, manifest_dir: &Path) -> Result<R
     Ok(RenderPlan {
         width,
         height,
-        fps: manifest.project.fps,
+        fps: manifest.project.encoding.fps,
+        encoder: manifest.project.encoding.encoder,
+        preset: manifest.project.encoding.preset,
         output_path,
         project_text,
         project_audio,

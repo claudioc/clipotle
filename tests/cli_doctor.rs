@@ -52,8 +52,9 @@ fn doctor_fails_on_invalid_manifest_schema() {
 version: 1
 project:
   output: out/video.mp4
-  resolution: 1920x1080
-  fps: 30
+  encoding:
+    resolution: 1920x1080
+    fps: 30
   meta:
     _reserved: "should fail"
 defaults:
@@ -209,6 +210,8 @@ fn doctor_succeeds_on_valid_project_when_ffmpeg_installed() {
     assert!(stdout.contains("ffmpeg:"));
     assert!(stdout.contains("ffprobe:"));
     assert!(stdout.contains("drawtext"));
+    assert!(stdout.contains("ffmpeg H.264 encoders:"));
+    assert!(stdout.contains("Selected video encoder:"));
     assert!(stdout.contains("Font 'Helvetica'"));
     assert!(stdout.contains("All checks passed, ready to proceed!"));
 }

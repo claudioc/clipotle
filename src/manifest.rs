@@ -27,14 +27,72 @@ pub struct Manifest {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProjectConfig {
     pub output: String,
-    pub resolution: String,
-    pub fps: u32,
+    #[serde(default)]
+    pub encoding: EncodingConfig,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub meta: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<TextConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<ProjectAudioConfig>,
+}
+
+/// Video encoding settings grouped under `project.encoding`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EncodingConfig {
+    #[serde(default = "default_resolution")]
+    pub resolution: String,
+    #[serde(default = "default_fps")]
+    pub fps: u32,
+    #[serde(default)]
+    pub encoder: VideoEncoder,
+    #[serde(default)]
+    pub preset: EncoderPreset,
+}
+
+impl Default for EncodingConfig {
+    fn default() -> Self {
+        Self {
+            resolution: default_resolution(),
+            fps: default_fps(),
+            encoder: VideoEncoder::default(),
+            preset: EncoderPreset::default(),
+        }
+    }
+}
+
+/// H.264 video encoder selection.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum VideoEncoder {
+    /// Automatically prefer hardware encoding (`h264_videotoolbox`) when available, else `libx264` (default).
+    #[default]
+    Auto,
+    /// Portable software encoding via `libx264`.
+    X264,
+    /// macOS Apple Silicon / hardware encoding via `h264_videotoolbox`.
+    Videotoolbox,
+}
+
+/// Speed/compression preset for `libx264` (visual quality stays constant at CRF 18).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum EncoderPreset {
+    Fast,
+    #[default]
+    Medium,
+    Slow,
+}
+
+impl EncoderPreset {
+    /// Returns the FFmpeg `-preset` argument string.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Medium => "medium",
+            Self::Slow => "slow",
+        }
+    }
 }
 
 /// Optional background music configuration at the project level.
@@ -339,8 +397,7 @@ impl Manifest {
             version: MANIFEST_VERSION,
             project: ProjectConfig {
                 output: "out/video.mp4".to_string(),
-                resolution: "1920x1080".to_string(),
-                fps: 30,
+                encoding: EncodingConfig::default(),
                 meta: BTreeMap::new(),
                 text: None,
                 audio: None,
@@ -391,10 +448,10 @@ impl Manifest {
             );
         }
 
-        validate_resolution(&self.project.resolution)?;
+        validate_resolution(&self.project.encoding.resolution)?;
 
-        if self.project.fps == 0 {
-            bail!("project.fps must be greater than 0");
+        if self.project.encoding.fps == 0 {
+            bail!("project.encoding.fps must be greater than 0");
         }
 
         if self.defaults.photo.duration <= 0.0 {
@@ -477,6 +534,14 @@ fn validate_resolution(res: &str) -> Result<()> {
         bail!("project.resolution dimensions must be greater than 0 (got '{res}')");
     }
     Ok(())
+}
+
+fn default_resolution() -> String {
+    "1920x1080".to_string()
+}
+
+fn default_fps() -> u32 {
+    30
 }
 
 fn default_true() -> bool {

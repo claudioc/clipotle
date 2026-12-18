@@ -1,5 +1,6 @@
 use crate::cli::DoctorArgs;
-use crate::manifest::{Manifest, TextOverride};
+use crate::manifest::{Manifest, TextOverride, VideoEncoder};
+use crate::render::resolve_video_encoder;
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeSet;
 use std::env;
@@ -30,12 +31,27 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
         }
     }
 
+    let mut available_encoders: Vec<String> = Vec::new();
     if ffmpeg_ok {
         match check_ffmpeg_filter("drawtext") {
             Ok(()) => println!("[OK] ffmpeg filter 'drawtext' is available."),
             Err(err) => {
                 println!("[FAIL] {err}");
                 all_ok = false;
+            }
+        }
+        match detect_h264_encoders() {
+            Ok(encs) => {
+                if encs.is_empty() {
+                    println!("[FAIL] ffmpeg has no supported H.264 encoder (libx264 / h264_videotoolbox).");
+                    all_ok = false;
+                } else {
+                    println!("[OK] ffmpeg H.264 encoders: {}", encs.join(", "));
+                    available_encoders = encs;
+                }
+            }
+            Err(err) => {
+                println!("[WARN] Could not query ffmpeg encoders: {err}");
             }
         }
     }
@@ -91,6 +107,30 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
         args.manifest.display(),
         manifest.version
     );
+
+    if manifest.project.encoding.encoder == VideoEncoder::Videotoolbox
+        && !available_encoders.iter().any(|e| e == "h264_videotoolbox")
+    {
+        println!(
+            "[FAIL] Manifest requests encoder 'videotoolbox', but 'h264_videotoolbox' is not available in ffmpeg."
+        );
+        all_ok = false;
+    } else if ffmpeg_ok {
+        match resolve_video_encoder(
+            manifest.project.encoding.encoder,
+            manifest.project.encoding.preset,
+        ) {
+            Ok(resolved) => println!(
+                "[OK] Selected video encoder: {} (configured: {:?}).",
+                resolved.display_name(),
+                manifest.project.encoding.encoder
+            ),
+            Err(err) => {
+                println!("[FAIL] {err}");
+                all_ok = false;
+            }
+        }
+    }
 
     let manifest_dir = match resolve_manifest_dir(&args.manifest) {
         Ok(dir) => dir,
@@ -349,6 +389,31 @@ fn check_font_availability(font: &str, manifest_dir: &Path) -> FontCheck {
             "Font '{font}' not found (Fontconfig would fall back to '{families}' at '{file}')."
         ))
     }
+}
+
+/// Queries `ffmpeg -hide_banner -encoders` and returns the supported H.264 encoders found.
+fn detect_h264_encoders() -> Result<Vec<String>> {
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .context("failed to query ffmpeg encoders")?;
+
+    if !output.status.success() {
+        bail!("'ffmpeg -encoders' exited with status {}", output.status);
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut found = Vec::new();
+    for candidate in ["libx264", "h264_videotoolbox"] {
+        let present = stdout.lines().any(|line| {
+            let mut tokens = line.split_whitespace();
+            tokens.next().is_some() && tokens.next() == Some(candidate)
+        });
+        if present {
+            found.push(candidate.to_string());
+        }
+    }
+    Ok(found)
 }
 
 /// Verifies that the given filter name (e.g. `drawtext`) is compiled into `ffmpeg`.

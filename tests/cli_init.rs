@@ -99,6 +99,8 @@ fn init_generates_manifest_and_respects_overwrite_guard() {
     assert!(out_yaml.exists());
 
     let raw = fs::read_to_string(&out_yaml).unwrap();
+    assert!(raw.contains("# auto | x264 | videotoolbox"));
+    assert!(raw.contains("# fast | medium | slow"));
     assert!(raw.contains("# crop | blur-pillarbox | pad"));
     assert!(raw.contains("# none | crossfade | fadeblack"));
     assert!(raw.contains("# auto | in | out"));
@@ -212,8 +214,11 @@ fn manifest_parses_shorthands_and_cardinal_positions() {
 version: 1
 project:
   output: out/trip.mp4
-  resolution: 1080x1920
-  fps: 30
+  encoding:
+    resolution: 1080x1920
+    fps: 30
+    encoder: auto
+    preset: fast
   meta:
     trip: "Japan 2026"
   text:

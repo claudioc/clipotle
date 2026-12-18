@@ -47,7 +47,7 @@ cargo run doctor                 # defaults to ./clipotle.yaml
 cargo run doctor path/to/proj.yaml
 ```
 
-`doctor` verifies `ffmpeg` and `ffprobe` versions (including `drawtext` filter support), checks that the YAML manifest exists and passes schema validation, verifies that all enabled clip sources (and optional background audio track) are readable, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
+`doctor` verifies `ffmpeg` and `ffprobe` versions (including `drawtext` filter support and available H.264 encoders such as `libx264` / `h264_videotoolbox`), checks that the YAML manifest exists and passes schema validation, verifies that all enabled clip sources (and optional background audio track) are readable, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
 
 Render a video (or a fast placeholder preview) from a manifest:
 
@@ -64,6 +64,11 @@ Options for `render`:
 - `-f, --force`: overwrite the final output video if it already exists (without `--force`, `render` aborts; `--preview` always overwrites).
 - `--no-cache`: ignore cached Stage 1 segments in `.clipotle-cache/` and re-render all clips from scratch.
 - `-j, --jobs <N>`: number of parallel worker jobs for Stage 1 rendering (defaults to `min(cpus, 4)` with per-process `-threads` capping).
+
+Encoding settings (`resolution`, `fps`, `encoder`, and `preset`) are configured under `project.encoding` in `clipotle.yaml`:
+
+- `encoder`: `auto` (default, prefers `videotoolbox` when available and falls back to `x264`), `x264` (portable software encoding at CRF 18), or `videotoolbox` (macOS hardware encoding at `-q:v 70` for faster renders with ~20-40% larger files).
+- `preset`: `fast`, `medium` (default), or `slow` (used by `x264`; trades encoding speed vs file size while keeping visual quality consistent at CRF 18).
 
 ## Running Tests
 

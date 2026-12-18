@@ -1,21 +1,24 @@
 use crate::manifest::KenBurnsDirection;
+use crate::render::ResolvedEncoder;
 use crate::resolve::{RenderPlan, ResolvedClip, ResolvedText};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// Cache format version; bump whenever Stage 1 encoding/filter logic changes.
-const CACHE_SCHEMA_VERSION: &str = "stage1-v2";
+const CACHE_SCHEMA_VERSION: &str = "stage1-v3";
 
 /// Computes a deterministic 128-bit FNV-1a hex key for a Stage 1 segment, incorporating
 /// source file metadata (size + mtime) and every setting that affects its rendered output.
 pub fn compute_segment_cache_key(
     plan: &RenderPlan,
     clip: &ResolvedClip,
+    encoder: ResolvedEncoder,
     bake_project_text: bool,
 ) -> String {
     let mut h = Fnv1a128::new();
     h.update(CACHE_SCHEMA_VERSION);
+    h.update(&encoder.cache_tag());
 
     // Source identity and modification fingerprint.
     let canonical = fs::canonicalize(&clip.src_path).unwrap_or_else(|_| clip.src_path.clone());

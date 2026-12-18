@@ -110,7 +110,11 @@ fn annotate_manifest_yaml(yaml: &str) -> String {
 
         if !in_clips {
             let trimmed = line.trim_start();
-            let comment = if trimmed.starts_with("fit:") {
+            let comment = if trimmed.starts_with("encoder:") {
+                Some("# auto | x264 | videotoolbox")
+            } else if trimmed.starts_with("preset:") {
+                Some("# fast | medium | slow")
+            } else if trimmed.starts_with("fit:") {
                 Some("# crop | blur-pillarbox | pad")
             } else if trimmed.starts_with("type:") {
                 Some("# none | crossfade | fadeblack | fadewhite | dissolve | slideleft | slideright | wipeleft | wiperight | smoothleft | smoothright | zoomin")

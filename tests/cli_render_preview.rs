@@ -74,8 +74,9 @@ fn resolve_plan_merges_defaults_shorthands_and_formats_dates() {
 version: 1
 project:
   output: out/japan.mp4
-  resolution: 1280x720
-  fps: 30
+  encoding:
+    resolution: 1280x720
+    fps: 30
   meta:
     trip: "Japan 2026"
   text:
@@ -158,8 +159,9 @@ fn resolve_plan_supports_per_clip_placeholders_in_project_text() {
 version: 1
 project:
   output: out/debug.mp4
-  resolution: 640x360
-  fps: 24
+  encoding:
+    resolution: 640x360
+    fps: 24
   text:
     template: "{_index}/{_total} {_filename}"
     position: NW
@@ -217,8 +219,9 @@ fn boxed_and_box_rules_and_color_inversion() {
 version: 1
 project:
   output: out/boxed.mp4
-  resolution: 640x360
-  fps: 24
+  encoding:
+    resolution: 640x360
+    fps: 24
   text:
     template: "Title"
     position: NW
@@ -303,8 +306,9 @@ fn transition_handles_are_added_to_segment_durations() {
 version: 1
 project:
   output: out/handles.mp4
-  resolution: 640x360
-  fps: 24
+  encoding:
+    resolution: 640x360
+    fps: 24
 defaults:
   fit: blur-pillarbox
   date_format: "%Y-%m-%d"
@@ -395,8 +399,9 @@ fn render_real_photos_and_video_with_segment_cache() {
 version: 1
 project:
   output: out/final.mp4
-  resolution: 640x360
-  fps: 24
+  encoding:
+    resolution: 640x360
+    fps: 24
   meta:
     trip: "Real Render Test"
   text:
@@ -500,7 +505,9 @@ clips:
     let second_stdout = String::from_utf8_lossy(&second.stdout);
     assert!(second_stdout.contains("0 rendered, 3 reused from cache"));
 
-    // Third render with `--no-cache --force`: forces re-rendering all 3 segments.
+    // Third render with `--no-cache --force` and `preset: fast` in manifest: forces re-rendering.
+    let fast_yaml = yaml.replace("fps: 24", "fps: 24\n    encoder: x264\n    preset: fast");
+    fs::write(&manifest_path, fast_yaml).unwrap();
     let third = clipotle_cmd()
         .args([
             "render",
@@ -512,6 +519,7 @@ clips:
         .unwrap();
     assert!(third.status.success());
     let third_stdout = String::from_utf8_lossy(&third.stdout);
+    assert!(third_stdout.contains("libx264/fast"));
     assert!(third_stdout.contains("3 rendered, 0 reused from cache"));
 }
 
@@ -529,8 +537,9 @@ fn render_preview_generates_valid_mp4_for_crossfades_and_hard_cuts() {
 version: 1
 project:
   output: out/trip.mp4
-  resolution: 640x360
-  fps: 24
+  encoding:
+    resolution: 640x360
+    fps: 24
   meta:
     trip: "Test Trip"
   text:

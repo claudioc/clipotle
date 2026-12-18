@@ -2,7 +2,7 @@ use crate::manifest::{FitMode, KenBurnsDirection, KenBurnsQuality, VideoAudioMod
 use crate::media::MediaKind;
 use crate::render::cache::compute_segment_cache_key;
 use crate::render::drawtext::build_drawtext_filter;
-use crate::render::run_ffmpeg;
+use crate::render::{ResolvedEncoder, run_ffmpeg};
 use crate::resolve::{RenderPlan, ResolvedClip};
 use anyhow::{Context, Result};
 use std::fs;
@@ -21,6 +21,7 @@ pub struct SegmentOutcome {
 pub fn render_real_segment(
     plan: &RenderPlan,
     clip: &ResolvedClip,
+    encoder: ResolvedEncoder,
     manifest_dir: &Path,
     cache_dir: &Path,
     work_dir: &Path,
@@ -28,7 +29,7 @@ pub fn render_real_segment(
     bake_project_text: bool,
     no_cache: bool,
 ) -> Result<SegmentOutcome> {
-    let cache_key = compute_segment_cache_key(plan, clip, bake_project_text);
+    let cache_key = compute_segment_cache_key(plan, clip, encoder, bake_project_text);
     let cached_path = cache_dir.join(format!("{cache_key}.mp4"));
 
     if !no_cache && cached_path.is_file() {
@@ -45,6 +46,7 @@ pub fn render_real_segment(
         MediaKind::Photo => render_photo_segment(
             plan,
             clip,
+            encoder,
             manifest_dir,
             work_dir,
             &tmp_out,
@@ -54,6 +56,7 @@ pub fn render_real_segment(
         MediaKind::Video => render_video_segment(
             plan,
             clip,
+            encoder,
             manifest_dir,
             work_dir,
             &tmp_out,
@@ -86,6 +89,7 @@ pub fn render_real_segment(
 fn render_photo_segment(
     plan: &RenderPlan,
     clip: &ResolvedClip,
+    encoder: ResolvedEncoder,
     manifest_dir: &Path,
     work_dir: &Path,
     output: &Path,
@@ -197,14 +201,9 @@ fn render_photo_segment(
         "1:a".to_string(),
         "-t".to_string(),
         duration_str,
-        "-c:v".to_string(),
-        "libx264".to_string(),
-        "-preset".to_string(),
-        "medium".to_string(),
-        "-crf".to_string(),
-        "18".to_string(),
-        "-pix_fmt".to_string(),
-        "yuv420p".to_string(),
+    ]);
+    args.extend(encoder.ffmpeg_args(false).into_iter().map(str::to_string));
+    args.extend([
         "-c:a".to_string(),
         "aac".to_string(),
         "-b:a".to_string(),
@@ -233,6 +232,7 @@ fn render_photo_segment(
 fn render_video_segment(
     plan: &RenderPlan,
     clip: &ResolvedClip,
+    encoder: ResolvedEncoder,
     manifest_dir: &Path,
     work_dir: &Path,
     output: &Path,
@@ -313,14 +313,9 @@ fn render_video_segment(
         audio_map,
         "-t".to_string(),
         duration_str,
-        "-c:v".to_string(),
-        "libx264".to_string(),
-        "-preset".to_string(),
-        "medium".to_string(),
-        "-crf".to_string(),
-        "18".to_string(),
-        "-pix_fmt".to_string(),
-        "yuv420p".to_string(),
+    ]);
+    args.extend(encoder.ffmpeg_args(false).into_iter().map(str::to_string));
+    args.extend([
         "-c:a".to_string(),
         "aac".to_string(),
         "-b:a".to_string(),

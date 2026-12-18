@@ -4,7 +4,7 @@ pub mod progress;
 pub mod stage1;
 
 use crate::cli::RenderArgs;
-use crate::manifest::{Manifest, VideoAudioMode};
+use crate::manifest::{EncoderPreset, Manifest, VideoAudioMode, VideoEncoder};
 use crate::render::cache::cache_dir_for_manifest;
 use crate::render::drawtext::{build_drawtext_filter, build_preview_badge_filter};
 use crate::render::progress::ProgressBar;
@@ -20,6 +20,122 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Concrete H.264 encoder chosen for a render run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolvedEncoder {
+    X264(EncoderPreset),
+    Videotoolbox,
+}
+
+impl ResolvedEncoder {
+    /// Returns the FFmpeg video codec arguments for either `--preview` or full rendering.
+    pub fn ffmpeg_args(self, preview: bool) -> Vec<&'static str> {
+        if preview {
+            return vec![
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-crf",
+                "28",
+                "-pix_fmt",
+                "yuv420p",
+            ];
+        }
+        match self {
+            Self::X264(preset) => vec![
+                "-c:v",
+                "libx264",
+                "-preset",
+                preset.as_str(),
+                "-crf",
+                "18",
+                "-pix_fmt",
+                "yuv420p",
+            ],
+            Self::Videotoolbox => vec![
+                "-c:v",
+                "h264_videotoolbox",
+                "-q:v",
+                "70",
+                "-pix_fmt",
+                "yuv420p",
+            ],
+        }
+    }
+
+    /// Returns a human-readable label for progress logs.
+    pub fn display_name(self) -> String {
+        match self {
+            Self::X264(preset) => format!("libx264/{}", preset.as_str()),
+            Self::Videotoolbox => "h264_videotoolbox".to_string(),
+        }
+    }
+
+    /// Returns a stable cache key tag representing this encoder configuration.
+    pub fn cache_tag(self) -> String {
+        match self {
+            Self::X264(preset) => format!("enc:x264:{}", preset.as_str()),
+            Self::Videotoolbox => "enc:videotoolbox:q70".to_string(),
+        }
+    }
+}
+
+/// Resolves the requested `VideoEncoder` + `EncoderPreset` into a concrete `ResolvedEncoder`.
+/// In `Auto` mode, probes whether `h264_videotoolbox` can actually open a hardware session
+/// and falls back to `libx264` if unavailable.
+pub fn resolve_video_encoder(
+    requested: VideoEncoder,
+    preset: EncoderPreset,
+) -> Result<ResolvedEncoder> {
+    match requested {
+        VideoEncoder::X264 => Ok(ResolvedEncoder::X264(preset)),
+        VideoEncoder::Videotoolbox => {
+            if probe_videotoolbox_usable() {
+                Ok(ResolvedEncoder::Videotoolbox)
+            } else {
+                bail!(
+                    "encoder 'videotoolbox' (h264_videotoolbox) is not available or could not open a hardware session on this system"
+                );
+            }
+        }
+        VideoEncoder::Auto => {
+            if probe_videotoolbox_usable() {
+                Ok(ResolvedEncoder::Videotoolbox)
+            } else {
+                Ok(ResolvedEncoder::X264(preset))
+            }
+        }
+    }
+}
+
+/// Runs a tiny 1-frame null encode to verify that `h264_videotoolbox` is both compiled in
+/// and able to open a hardware compression session at runtime.
+fn probe_videotoolbox_usable() -> bool {
+    Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:r=24:d=0.05",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "h264_videotoolbox",
+            "-q:v",
+            "70",
+            "-pix_fmt",
+            "yuv420p",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
 
 /// Alternating dark background colors used in `--preview` mode so cuts and crossfades stand out.
 const PREVIEW_PALETTE: &[&str] = &[
@@ -103,6 +219,12 @@ pub fn run_render(args: &RenderArgs) -> Result<()> {
         .max(1);
     let ffmpeg_threads = (total_cpus / jobs).max(1);
 
+    let encoder = if args.preview {
+        ResolvedEncoder::X264(plan.preset)
+    } else {
+        resolve_video_encoder(plan.encoder, plan.preset)?
+    };
+
     let work_dir = TempWorkDir::new(if args.preview {
         "clipotle-preview"
     } else {
@@ -159,9 +281,10 @@ pub fn run_render(args: &RenderArgs) -> Result<()> {
         })?;
 
         println!(
-            "Stage 1: rendering {} clip(s) with {} worker(s) (cache: {})...",
+            "Stage 1: rendering {} clip(s) with {} worker(s) (encoder: {}, cache: {})...",
             plan.clips.len(),
             jobs,
+            encoder.display_name(),
             if args.no_cache { "disabled" } else { "enabled" }
         );
 
@@ -173,6 +296,7 @@ pub fn run_render(args: &RenderArgs) -> Result<()> {
                     let outcome = render_real_segment(
                         &plan,
                         clip,
+                        encoder,
                         &manifest_dir,
                         &cache_dir,
                         work_dir.path(),
@@ -211,6 +335,7 @@ pub fn run_render(args: &RenderArgs) -> Result<()> {
         &segments,
         has_crossfades,
         args.preview,
+        encoder,
         &manifest_dir,
         work_dir.path(),
         &target_output,
@@ -340,6 +465,7 @@ fn assemble_stage2(
     segments: &[PathBuf],
     has_crossfades: bool,
     preview: bool,
+    encoder: ResolvedEncoder,
     manifest_dir: &Path,
     work_dir: &Path,
     target_output: &Path,
@@ -359,6 +485,7 @@ fn assemble_stage2(
             plan,
             segments,
             preview,
+            encoder,
             manifest_dir,
             work_dir,
             &assembled_video,
@@ -446,6 +573,7 @@ fn assemble_isolated_transitions(
     plan: &RenderPlan,
     segments: &[PathBuf],
     preview: bool,
+    encoder: ResolvedEncoder,
     manifest_dir: &Path,
     work_dir: &Path,
     output: &Path,
@@ -526,6 +654,7 @@ fn assemble_isolated_transitions(
                             plan.fps,
                             plan.project_text.as_ref(),
                             preview,
+                            encoder,
                             manifest_dir,
                             work_dir,
                             out,
@@ -552,6 +681,7 @@ fn assemble_isolated_transitions(
                             plan.fps,
                             plan.project_text.as_ref(),
                             preview,
+                            encoder,
                             manifest_dir,
                             work_dir,
                             out,
@@ -582,13 +712,12 @@ fn render_body_slice(
     fps: u32,
     project_text: Option<&crate::resolve::ResolvedText>,
     preview: bool,
+    encoder: ResolvedEncoder,
     manifest_dir: &Path,
     work_dir: &Path,
     output: &Path,
     ffmpeg_threads: usize,
 ) -> Result<()> {
-    let preset = if preview { "ultrafast" } else { "medium" };
-    let crf = if preview { "28" } else { "18" };
     let threads_str = ffmpeg_threads.to_string();
     let start_str = format!("{trim_start:.3}");
     let dur_str = format!("{duration:.3}");
@@ -623,17 +752,9 @@ fn render_body_slice(
         args.extend(["-vf".to_string(), drawtext]);
     }
 
+    args.extend(["-r".to_string(), fps.to_string()]);
+    args.extend(encoder.ffmpeg_args(preview).into_iter().map(str::to_string));
     args.extend([
-        "-r".to_string(),
-        fps.to_string(),
-        "-c:v".to_string(),
-        "libx264".to_string(),
-        "-preset".to_string(),
-        preset.to_string(),
-        "-crf".to_string(),
-        crf.to_string(),
-        "-pix_fmt".to_string(),
-        "yuv420p".to_string(),
         "-c:a".to_string(),
         "aac".to_string(),
         "-b:a".to_string(),
@@ -663,13 +784,12 @@ fn render_transition_slice(
     fps: u32,
     project_text: Option<&crate::resolve::ResolvedText>,
     preview: bool,
+    encoder: ResolvedEncoder,
     manifest_dir: &Path,
     work_dir: &Path,
     output: &Path,
     ffmpeg_threads: usize,
 ) -> Result<()> {
-    let preset = if preview { "ultrafast" } else { "medium" };
-    let crf = if preview { "28" } else { "18" };
     let threads_str = ffmpeg_threads.to_string();
     let left_start_str = format!("{left_start:.3}");
     let dur_str = format!("{duration:.3}");
@@ -693,57 +813,53 @@ fn render_transition_slice(
     };
 
     let filter_complex = filter_parts.join(";");
+    let mut args: Vec<String> = vec![
+        "-y".to_string(),
+        "-v".to_string(),
+        "error".to_string(),
+        "-threads".to_string(),
+        threads_str.clone(),
+        "-filter_threads".to_string(),
+        threads_str.clone(),
+        "-filter_complex_threads".to_string(),
+        threads_str,
+        "-ss".to_string(),
+        left_start_str,
+        "-t".to_string(),
+        dur_str.clone(),
+        "-i".to_string(),
+        left_src.to_string_lossy().to_string(),
+        "-t".to_string(),
+        dur_str.clone(),
+        "-i".to_string(),
+        right_src.to_string_lossy().to_string(),
+        "-filter_complex".to_string(),
+        filter_complex,
+        "-map".to_string(),
+        final_v.to_string(),
+        "-map".to_string(),
+        "[ax]".to_string(),
+        "-t".to_string(),
+        dur_str,
+        "-r".to_string(),
+        fps.to_string(),
+    ];
+    args.extend(encoder.ffmpeg_args(preview).into_iter().map(str::to_string));
+    args.extend([
+        "-c:a".to_string(),
+        "aac".to_string(),
+        "-b:a".to_string(),
+        "192k".to_string(),
+        "-ar".to_string(),
+        "48000".to_string(),
+        "-ac".to_string(),
+        "2".to_string(),
+        "-shortest".to_string(),
+        output.to_string_lossy().to_string(),
+    ]);
 
-    run_ffmpeg(&[
-        "-y",
-        "-v",
-        "error",
-        "-threads",
-        &threads_str,
-        "-filter_threads",
-        &threads_str,
-        "-filter_complex_threads",
-        &threads_str,
-        "-ss",
-        &left_start_str,
-        "-t",
-        &dur_str,
-        "-i",
-        &left_src.to_string_lossy(),
-        "-t",
-        &dur_str,
-        "-i",
-        &right_src.to_string_lossy(),
-        "-filter_complex",
-        &filter_complex,
-        "-map",
-        final_v,
-        "-map",
-        "[ax]",
-        "-t",
-        &dur_str,
-        "-r",
-        &fps.to_string(),
-        "-c:v",
-        "libx264",
-        "-preset",
-        preset,
-        "-crf",
-        crf,
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        "-shortest",
-        &output.to_string_lossy(),
-    ])
-    .with_context(|| format!("failed to render Stage 2 transition #{index}"))
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_ffmpeg(&arg_refs).with_context(|| format!("failed to render Stage 2 transition #{index}"))
 }
 
 /// Mixes a background music track onto the assembled video with volume scaling, fade-out,

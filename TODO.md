@@ -24,3 +24,10 @@
 - [x] Document `render --preview` workflow and flags in `README.md`
 - [x] Implement Stage 1 real photo and video rendering (`fit` modes `crop` / `blur-pillarbox` / `pad`, Ken Burns `zoompan`, video `trim_start`/duration, audio `none` / `keep` / `duck`, parallel execution with `rayon`, and hash-based segment cache)
 - [x] Add end-to-end integration tests for real photo/video rendering and update `README.md`
+
+## Milestone 3: Encoding Performance & Hardware Acceleration
+
+- [x] Add configurable video encoder options under `project.encoding` (`resolution`, `fps`, `encoder`, `preset`) supporting `libx264` presets (`fast`, `medium`, `slow`) and optional hardware encoding (`h264_videotoolbox` on macOS, with automatic fallback to `libx264` in `auto` mode)
+- [x] Teach `clipotle doctor` to detect and report available hardware encoders (`ffmpeg -encoders`)
+- [x] Include encoder/preset settings in the Stage 1 cache key and bump `CACHE_SCHEMA_VERSION`
+- [x] Document encoder options and tradeoffs (speed vs file size) in `README.md`
