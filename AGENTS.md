@@ -52,5 +52,5 @@ cargo run -- --help
 
 - **Dedicated branch:** always create and switch to a dedicated Git branch (for example `git switch -c feat/<topic>` or `fix/<topic>`) before modifying code, rather than committing directly to `main`.
 - **Plan in `TODO.md`:** before starting a multi-step feature or new milestone, add unchecked `[ ]` items to `TODO.md` and mark them `[x]` as each step finishes.
-- **Bump version on completed features:** when completing a user-facing feature or bug fix, bump `package.version` in `Cargo.toml` following SemVer (minor for new features, patch for bug fixes).
+- **Bump version on completed features:** when completing a user-facing feature or bug fix, bump `package.version` in `Cargo.toml` following SemVer (minor for new features, patch for bug fixes) and add a matching section in `CHANGELOG.md` so the automated release workflow publishes accurate release notes.
 - **Verify before committing:** run `cargo test` and ensure all unit and integration tests pass with zero compiler warnings.

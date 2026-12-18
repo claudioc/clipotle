@@ -6,20 +6,39 @@
 ![Language](https://img.shields.io/github/languages/top/claudioc/clipotle)
 [![CI](https://github.com/claudioc/clipotle/actions/workflows/ci.yml/badge.svg)](https://github.com/claudioc/clipotle/actions/workflows/ci.yml)
 
-Declarative CLI video assembler powered by FFmpeg.
+Declarative CLI video assembler powered by [FFmpeg](https://ffmpeg.org/).
 
 `clipotle` turns directories of photos and short video clips into reproducible MP4 montages driven by a versionable `clipotle.yaml` manifest.
 
+## Table of Contents
+
+- [Platform Compatibility](#platform-compatibility)
+- [Prerequisites](#prerequisites)
+- [Build](#build)
+- [Quick Start](#quick-start)
+- [Commands](#commands)
+  - [`init`](#init)
+  - [`update`](#update)
+  - [`doctor`](#doctor)
+  - [`render`](#render)
+  - [`schema`](#schema)
+- [Performance](#performance)
+- [Using with AI Agents](#using-with-ai-agents)
+- [Running Tests](#running-tests)
+- [Architecture & Design Docs](#architecture--design-docs)
+- [Contributing](#contributing)
+- [License](#license)
+
 ## Platform Compatibility
 
-- **macOS:** primary tested platform (Apple Silicon and Intel), supporting both `h264_videotoolbox` hardware encoding and `libx264`.
-- **Linux:** supported via `libx264` (`encoder: auto` automatically selects `libx264`); requires FFmpeg 5.0+ (7.0+ recommended for HEIC/HEIF photos) and `fontconfig`.
+- **macOS:** primary tested platform (Apple Silicon), supporting both `h264_videotoolbox` hardware encoding and `libx264`.
+- **Linux:** supported via `libx264` (`encoder: auto` automatically selects `libx264`); requires [FFmpeg](https://ffmpeg.org/) 5.0+ (7.0+ recommended for [HEIC/HEIF](#prerequisites) photos) and `fontconfig`.
 - **Windows:** experimental and currently untested. The codebase avoids platform-specific dependencies, though Windows users may need to set an explicit font (such as `Arial` or a `.ttf` path instead of the default `Helvetica`), and FFmpeg path quoting edge cases have not yet been verified on Windows.
 
 ## Prerequisites
 
 - Rust toolchain (`rustc` / `cargo`) to build from source.
-- `ffmpeg` and `ffprobe` (**5.0+** minimum, **6.0+** or **7.x** recommended; **7.0+** is required for reliable native decoding of iPhone `.heic` / `.heif` photos).
+- [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`): **5.0+** minimum, **6.0+** or **7.x** recommended. **7.0+** is required for reliable native decoding of [HEIC/HEIF](https://en.wikipedia.org/wiki/High_Efficiency_Image_File_Format) photos (the High Efficiency Image Format used by default on modern iPhones for `.heic` / `.heif` captures).
 - Required FFmpeg compiled-in features: `drawtext` (`libfreetype` + `libfontconfig`), an H.264 encoder (`libx264` and/or `h264_videotoolbox` on macOS), and standard filters (`xfade`, `acrossfade`, `zoompan`, `gblur`, `sidechaincompress`, `apad`).
 - Optional: `fontconfig` (`fc-match`) so `clipotle doctor` can verify font family names before rendering.
 
@@ -31,7 +50,7 @@ cargo run doctor
 
 Install FFmpeg if `doctor` reports missing tools or features:
 
-- **macOS (Homebrew):** `brew install ffmpeg-full` and add `$(brew --prefix ffmpeg-full)/bin` to `PATH` (Homebrew's core `ffmpeg` formula omits `drawtext`, whereas the keg-only `ffmpeg-full` includes `libx264`, `h264_videotoolbox`, `drawtext`, `fontconfig`, and HEIC support)
+- **macOS ([Homebrew](https://brew.sh/)):** `brew install ffmpeg-full` and add `$(brew --prefix ffmpeg-full)/bin` to `PATH` (Homebrew's core `ffmpeg` formula omits `drawtext`, whereas the keg-only `ffmpeg-full` includes `libx264`, `h264_videotoolbox`, `drawtext`, `fontconfig`, and HEIC support)
 - **Linux (Debian/Ubuntu):** `sudo apt install ffmpeg fontconfig` (older LTS releases ship FFmpeg 4.x and need a newer package or static build)
 - **Windows:** `winget install Gyan.FFmpeg` (full build with `libx264` and `drawtext`)
 
@@ -41,22 +60,40 @@ Install FFmpeg if `doctor` reports missing tools or features:
 cargo build --release
 ```
 
-## Usage
+The compiled binary is placed at `./target/release/clipotle`.
+
+## Quick Start
+
+For the impatient, turn a folder of photos and videos into an MP4 in four commands (use `cargo run -- ...` or `./target/release/clipotle ...` if `clipotle` is not in your `PATH`):
+
+```bash
+clipotle init ./media                # 1. scan media and create clipotle.yaml
+clipotle doctor                      # 2. verify FFmpeg, fonts, paths, and soundtrack
+clipotle render --preview --open     # 3. fast placeholder preview to check timing and text
+clipotle render --open               # 4. render the final MP4 (out/video.mp4)
+```
+
+## Commands
 
 Show top-level or subcommand help:
 
 ```bash
-cargo run -- --help
-cargo run init --help
+clipotle --help
+clipotle init --help
 ```
+
+### `init`
 
 Generate a `clipotle.yaml` manifest from a directory of photos and/or video clips:
 
 ```bash
-cargo run init ./media
+clipotle init ./media
 ```
 
-Options for `init`:
+`init` scans supported image (`jpg`, `jpeg`, `png`, `webp`, `heic`, `heif`, `tif`, `tiff`) and video (`mp4`, `mov`, `m4v`, `mkv`, `avi`, `webm`) files in parallel, extracts EXIF / `ffprobe` metadata (falling back to file modification time), sorts clips chronologically, sets `project.source_dir`, writes relative `file` names, and stamps `_added_on` (`init (YYYY-MM-DD)`).
+
+<details>
+<summary>Options for <code>init</code></summary>
 
 - `-o, --output <PATH>`: target path for the generated manifest (default: `clipotle.yaml` in the current directory).
 - `-m, --media-type <all|photo|video>`: filter which media types to include (default: `all`; also accepts `photos` / `videos`).
@@ -64,49 +101,61 @@ Options for `init`:
 - `--last <N>`: keep only the `N` most recent clips, still ordered chronologically (must be >= 1; conflicts with `--first`).
 - `-f, --force`: overwrite the target manifest if it already exists (without `--force`, `init` aborts to protect manual edits).
 
-`init` scans supported image (`jpg`, `jpeg`, `png`, `webp`, `heic`, `heif`, `tif`, `tiff`) and video (`mp4`, `mov`, `m4v`, `mkv`, `avi`, `webm`) files in parallel, extracts EXIF / `ffprobe` metadata (falling back to file modification time), sorts clips chronologically, sets `project.source_dir`, writes relative `file` names, and stamps `_added_on` (`init (YYYY-MM-DD)`).
+</details>
+
+### `update`
 
 Synchronize an existing `clipotle.yaml` with new or removed files in `project.source_dir` without overwriting existing clip metadata or overrides:
 
 ```bash
-cargo run update                 # defaults to ./clipotle.yaml
-cargo run update --dry-run       # preview added/missing clips without writing
-cargo run update --append        # append new clips at the end instead of chronological order
-cargo run update --prune         # remove clips whose files are missing on disk
+clipotle update                 # defaults to ./clipotle.yaml
+clipotle update --dry-run       # preview added/missing clips without writing
+clipotle update --append        # append new clips at the end instead of chronological order
+clipotle update --prune         # remove clips whose files are missing on disk
 ```
 
-Options for `update`:
+<details>
+<summary>Options for <code>update</code></summary>
 
 - `-m, --media-type <all|photo|video>`: filter which media types to include when scanning for new clips (default: `all`).
 - `--append`: append newly discovered clips at the end instead of inserting them chronologically.
 - `--prune`: remove clips whose source files are missing from disk (without `--prune`, missing files trigger a warning and remain in the manifest).
 - `--dry-run`: print a summary of added, missing, or pruned clips without modifying the manifest file.
 
+</details>
+
+### `doctor`
+
 Validate a manifest and environment before rendering:
 
 ```bash
-cargo run doctor                 # defaults to ./clipotle.yaml
-cargo run doctor path/to/proj.yaml
-cargo run doctor --json          # structured JSON output for scripts / AI agents
+clipotle doctor                 # defaults to ./clipotle.yaml
+clipotle doctor path/to/proj.yaml
+clipotle doctor --json          # structured JSON output for scripts / AI agents
 ```
 
 `doctor` verifies `ffmpeg` and `ffprobe` versions (including FFmpeg 5.0+ / HEIC 7.0+ warnings, `drawtext` and `xfade` filter support, and available H.264 encoders such as `libx264` / `h264_videotoolbox`), checks that the YAML manifest exists and passes schema validation, verifies that `project.source_dir`, all non-skipped clip files (and any configured `project.soundtrack.track`) are readable, probes soundtrack duration to report whether it will trim, loop with crossfade, or play once with fade-out (and validates `start_at < track_duration`), warns about any untracked orphan media files in `project.source_dir`, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
 
+### `render`
+
 Render a video (or a fast placeholder preview) from a manifest:
 
 ```bash
-cargo run render --preview --open          # fast placeholder preview -> out/video.preview.mp4
-cargo run render                           # full render -> out/video.mp4 (defaults to ./clipotle.yaml)
-cargo run render path/to/proj.yaml --open
+clipotle render --preview --open          # fast placeholder preview -> out/video.preview.mp4
+clipotle render                           # full render -> out/video.mp4 (defaults to ./clipotle.yaml)
+clipotle render path/to/proj.yaml --open
 ```
 
-Options for `render`:
+<details>
+<summary>Options for <code>render</code></summary>
 
-- `--preview`: generate a `<stem>.preview.<ext>` video using numbered placeholder rectangles (`#1 / N`) with your real text overlays, cardinal positions, durations, transitions (`cut` / `crossfade`), and optional background audio.
+- `--preview`: generate a `<stem>.preview.<ext>` video using numbered placeholder rectangles (`#1 / N`) with your real text overlays, cardinal positions, durations, transitions (`cut` / `crossfade`), and optional background soundtrack.
 - `--open`: open the rendered video in the default system player when finished.
 - `-f, --force`: overwrite the final output video if it already exists (without `--force`, `render` aborts; `--preview` always overwrites).
 - `--no-cache`: ignore cached Stage 1 segments in `.clipotle-cache/` and re-render all clips from scratch.
 - `-j, --jobs <N>`: number of parallel worker jobs for Stage 1 rendering (defaults to `min(cpus, 4)` with per-process `-threads` capping).
+
+</details>
 
 Encoding settings (`resolution`, `fps`, `encoder`, and `preset`) are configured under `project.encoding` in `clipotle.yaml`:
 
@@ -118,12 +167,30 @@ Background soundtrack and per-clip audio mixing (see [ADR-0004](docs/adr/0004-au
 - `project.soundtrack`: configures a single background audio file (`track`), gain (`volume`, default `0.35`, range `0.0..=2.0`), optional track seek offset (`start_at`, default `0.0`), `fade_in` (default `0.0`), `fade_out` (default `2.0`), and short-track handling (`on_short`: `loop` with `crossfade` seams defaulting to `2.0s`, or `fade-out` to play once and fade out).
 - `defaults.video.audio` and `clips[].audio`: control each video clip's original audio with `none` (mute clip, soundtrack plays), `keep` (layer clip audio with soundtrack), `duck` (lower soundtrack under clip audio), or `solo` (fade soundtrack smoothly to 0 during that clip and back in afterward).
 
+### `schema`
+
 Export the JSON Schema for `clipotle.yaml` (useful for IDE autocompletion with `yaml-language-server` and AI agents):
 
 ```bash
-cargo run schema                         # print JSON Schema to stdout
-cargo run schema -o clipotle.schema.json # write JSON Schema to file
+clipotle schema                         # print JSON Schema to stdout
+clipotle schema -o clipotle.schema.json # write JSON Schema to file
 ```
+
+## Performance
+
+Cold-render benchmarks (`--no-cache`) measured on a **MacBook Pro M1 Pro (16 GB RAM)** at **1080p / 30 fps**:
+
+| Workload | Encoder / Preset | Ken Burns / Transition | Wall Time | CPU |
+| :--- | :--- | :--- | :--- | :--- |
+| 25 clips | `x264` / `medium` | `normal` quality | `1m 28s` | ~716% |
+| 25 clips | `x264` / `medium` | `high` quality | `1m 38s` | ~663% |
+| 25 clips | `videotoolbox` (`auto`) | `high` quality | `41.2s` | ~204% |
+| 100 clips | `x264` / `medium` | `0.3s` crossfade | `5m 30s` | ~677% |
+| 100 clips | `x264` / `medium` | `1.5s` crossfade | `6m 31s` | ~655% |
+
+- On Apple Silicon, `encoder: auto` selects `h264_videotoolbox`, which ran **more than 2x faster** with roughly **8x less user CPU time** than `libx264/medium` on the 25-clip benchmark (at ~20-40% larger file size).
+- Stage 2 keeps memory usage strictly **O(1)** regardless of clip count via isolated 2-input `xfade` slices followed by `concat -c copy`.
+- Subsequent renders reuse Stage 1 segments cached in `.clipotle-cache/`, so tweaking transitions, soundtrack settings, or a single clip skips re-rendering unchanged segments.
 
 ## Using with AI Agents
 

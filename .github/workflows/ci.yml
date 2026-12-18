@@ -1,4 +1,5 @@
-# clipotle Continuous Integration workflow: runs clippy, tests, and release build on Linux and macOS.
+# clipotle Continuous Integration workflow: runs clippy, tests, and release build on Linux and macOS,
+# and automatically tags and creates a GitHub Release when package.version advances on main.
 name: CI
 
 on:
@@ -51,3 +52,53 @@ jobs:
 
       - name: Build release binary
         run: cargo build --release
+
+  tag-release:
+    name: Tag and Release
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Tag and create GitHub Release if new version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ -z "${VERSION}" ]; then
+            echo "Failed to parse version from Cargo.toml" >&2
+            exit 1
+          fi
+          TAG="v${VERSION}"
+
+          if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG}" "refs/tags/${VERSION}")" ]; then
+            echo "Tag ${TAG} already exists; skipping."
+            exit 0
+          fi
+
+          awk -v ver="${VERSION}" '
+            BEGIN { hdr = "## " ver; in_sec = 0 }
+            index($0, hdr) == 1 && (length($0) == length(hdr) || substr($0, length(hdr) + 1, 1) == " ") {
+              in_sec = 1; next
+            }
+            in_sec && index($0, "## ") == 1 { exit }
+            in_sec { print }
+          ' CHANGELOG.md > /tmp/release_notes.md
+
+          if [ ! -s /tmp/release_notes.md ]; then
+            echo "Release ${TAG}" > /tmp/release_notes.md
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" "${GITHUB_SHA}" -m "clipotle ${VERSION}"
+          git push origin "${TAG}"
+
+          gh release create "${TAG}" \
+            --title "clipotle ${VERSION}" \
+            --notes-file /tmp/release_notes.md
