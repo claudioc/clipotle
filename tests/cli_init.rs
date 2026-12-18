@@ -119,6 +119,7 @@ fn init_generates_manifest_and_respects_overwrite_guard() {
             .clips
             .iter()
             .all(|c| c.meta.contains_key("_date_taken")
+                && c.meta.contains_key("_file_size")
                 && c.meta
                     .get("_added_on")
                     .is_some_and(|v| v.starts_with("init (")))

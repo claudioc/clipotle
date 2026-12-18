@@ -99,7 +99,7 @@ Generate a `clipotle.yaml` manifest from a directory of photos and/or video clip
 clipotle init ./media
 ```
 
-`init` scans supported image (`jpg`, `jpeg`, `png`, `webp`, `heic`, `heif`, `tif`, `tiff`) and video (`mp4`, `mov`, `m4v`, `mkv`, `avi`, `webm`) files in parallel, extracts EXIF / `ffprobe` metadata (falling back to file modification time), sorts clips chronologically, sets `project.source_dir`, writes relative `file` names, and stamps `_added_on` (`init (YYYY-MM-DD)`).
+`init` scans supported image (`jpg`, `jpeg`, `png`, `webp`, `heic`, `heif`, `tif`, `tiff`) and video (`mp4`, `mov`, `m4v`, `mkv`, `avi`, `webm`) files in parallel, extracts EXIF / `ffprobe` metadata (falling back to file modification time), records `_file_size`, sorts clips chronologically, sets `project.source_dir`, writes relative `file` names, and stamps `_added_on` (`init (YYYY-MM-DD)`).
 
 <details>
 <summary>Options for <code>init</code></summary>

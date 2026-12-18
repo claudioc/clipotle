@@ -51,7 +51,7 @@ All text `template` strings support `{placeholder}` interpolation. To prevent co
 - **Built-in placeholders** (computed automatically at render time):
   - `{_index}`, `{_total}`, `{_filename}`, `{_stem}`, `{_type}` (`photo` or `video`)
 - **Auto-extracted metadata** (populated by `clipotle init` / `clipotle update` under `clips[].meta` from EXIF, `ffprobe`, or tool provenance):
-  - `{_date_taken}`, `{_location}`, `{_caption}`, `{_camera}`, `{_duration}`, `{_added_on}`
+  - `{_date_taken}`, `{_location}`, `{_caption}`, `{_camera}`, `{_duration}`, `{_file_size}`, `{_added_on}`
 - **User-defined variables** (no leading underscore, for example `trip`, `day`, `note`):
   - Defined in `project.meta` (global scope) and/or `clips[].meta` (clip scope).
 
@@ -59,7 +59,7 @@ All text `template` strings support `{placeholder}` interpolation. To prevent co
 
 **Validation rule (`_` prefix reservation):** the leading `_` prefix is reserved for `clipotle`.
 - Any key starting with `_` in `project.meta` must raise a validation error.
-- In `clips[].meta`, only the known auto-extracted metadata keys (`_date_taken`, `_location`, `_caption`, `_camera`, `_duration`, `_added_on`) may start with `_`. Defining any arbitrary/unknown `_`-prefixed variable or attempting to override read-only built-in placeholders (`_index`, `_total`, `_filename`, `_stem`, `_type`) must raise a validation error.
+- In `clips[].meta`, only the known auto-extracted metadata keys (`_date_taken`, `_location`, `_caption`, `_camera`, `_duration`, `_file_size`, `_added_on`) may start with `_`. Defining any arbitrary/unknown `_`-prefixed variable or attempting to override read-only built-in placeholders (`_index`, `_total`, `_filename`, `_stem`, `_type`) must raise a validation error.
 
 **Missing placeholders:** if a placeholder evaluates to empty or missing, empty lines produced by that placeholder should be stripped cleanly (so a default template like `"{_date_taken}\n{_location}"` does not leave blank lines on clips without GPS data).
 

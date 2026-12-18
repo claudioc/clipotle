@@ -2,6 +2,11 @@
 
 All notable changes to `clipotle` are documented in this file.
 
+## 1.1.0 - 2026-12-18
+
+### Features
+- **Auto-extracted `_file_size` clip metadata (`src/media.rs`, `src/manifest.rs`)**: Added `_file_size` to `ALLOWED_AUTO_META_KEYS` and populated human-readable file sizes (B, KB, MB, GB) in `clips[].meta` during both `clipotle init` and `clipotle update` (also usable as `{_file_size}` in text overlay templates).
+
 ## 1.0.0 - 2026-12-18
 
 ### Features

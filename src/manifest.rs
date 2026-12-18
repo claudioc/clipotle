@@ -13,6 +13,7 @@ pub const ALLOWED_AUTO_META_KEYS: &[&str] = &[
     "_caption",
     "_camera",
     "_duration",
+    "_file_size",
     "_added_on",
 ];
 

@@ -185,6 +185,18 @@ fn update_inserts_chronologically_and_preserves_existing_edits() {
             .get("_added_on")
             .is_some_and(|v| v.starts_with("update ("))
     );
+    assert_eq!(
+        updated.clips[0].meta.get("_file_size").map(String::as_str),
+        Some("3 B")
+    );
+    assert_eq!(
+        updated.clips[2].meta.get("_file_size").map(String::as_str),
+        Some("1 B")
+    );
+    assert_eq!(
+        updated.clips[4].meta.get("_file_size").map(String::as_str),
+        Some("3 B")
+    );
     assert!(
         updated.clips[2]
             .meta

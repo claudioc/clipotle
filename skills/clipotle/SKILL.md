@@ -128,7 +128,7 @@ clips:
 
 - **Leading `_` in `meta` is reserved for `clipotle`:**
   - `project.meta` forbids any key starting with `_`.
-  - `clips[].meta` allows leading `_` only for known auto-extracted keys: `_date_taken`, `_location`, `_caption`, `_camera`, `_duration`, `_added_on`.
+  - `clips[].meta` allows leading `_` only for known auto-extracted keys: `_date_taken`, `_location`, `_caption`, `_camera`, `_duration`, `_file_size`, `_added_on`.
   - Built-in read-only placeholders available in templates: `{_index}`, `{_total}`, `{_filename}`, `{_stem}`, `{_type}`.
 - **`boxed` vs `box`:** never set both `boxed` and `box` on the same `text` block.
 - **Empty placeholder lines:** lines whose placeholders all resolve to empty are stripped automatically.

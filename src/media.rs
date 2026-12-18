@@ -99,7 +99,7 @@ fn matches_filter(kind: MediaKind, filter: MediaFilter) -> bool {
     }
 }
 
-/// Extracts metadata for a single photo or video, falling back to file modification time.
+/// Extracts metadata for a single photo or video (including `_file_size`), falling back to file modification time.
 fn extract_media_info(path: PathBuf, kind: MediaKind) -> DiscoveredMedia {
     let mut meta = BTreeMap::new();
     let mut sort_timestamp = match kind {
@@ -107,14 +107,16 @@ fn extract_media_info(path: PathBuf, kind: MediaKind) -> DiscoveredMedia {
         MediaKind::Video => extract_video_ffprobe(&path, &mut meta),
     };
 
-    if sort_timestamp.is_none()
-        && let Ok(fs_meta) = fs::metadata(&path)
-        && let Ok(modified) = fs_meta.modified()
-    {
-        let dt: DateTime<Utc> = modified.into();
-        sort_timestamp = Some(dt);
-        meta.entry("_date_taken".to_string())
-            .or_insert_with(|| dt.format("%Y-%m-%d").to_string());
+    if let Ok(fs_meta) = fs::metadata(&path) {
+        meta.insert("_file_size".to_string(), format_file_size(fs_meta.len()));
+        if sort_timestamp.is_none()
+            && let Ok(modified) = fs_meta.modified()
+        {
+            let dt: DateTime<Utc> = modified.into();
+            sort_timestamp = Some(dt);
+            meta.entry("_date_taken".to_string())
+                .or_insert_with(|| dt.format("%Y-%m-%d").to_string());
+        }
     }
 
     DiscoveredMedia {
@@ -122,6 +124,23 @@ fn extract_media_info(path: PathBuf, kind: MediaKind) -> DiscoveredMedia {
         kind,
         sort_timestamp,
         meta,
+    }
+}
+
+/// Formats a byte count as a compact human-readable file size string (B, KB, MB, or GB).
+pub fn format_file_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if (bytes as f64) < MB {
+        format!("{:.1} KB", bytes as f64 / KB)
+    } else if (bytes as f64) < GB {
+        format!("{:.2} MB", bytes as f64 / MB)
+    } else {
+        format!("{:.2} GB", bytes as f64 / GB)
     }
 }
 
@@ -261,4 +280,20 @@ pub fn probe_media_duration(path: &Path) -> Result<f32> {
     }
 
     Ok(duration)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_file_sizes_across_unit_boundaries() {
+        assert_eq!(format_file_size(0), "0 B");
+        assert_eq!(format_file_size(512), "512 B");
+        assert_eq!(format_file_size(1024), "1.0 KB");
+        assert_eq!(format_file_size(1536), "1.5 KB");
+        assert_eq!(format_file_size(1024 * 1024), "1.00 MB");
+        assert_eq!(format_file_size(5 * 1024 * 1024 / 2), "2.50 MB");
+        assert_eq!(format_file_size(1024 * 1024 * 1024), "1.00 GB");
+    }
 }
