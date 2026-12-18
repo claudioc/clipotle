@@ -98,7 +98,7 @@ defaults:
       direction: auto         # auto | in | out
   video:
     duration: 2.0
-    audio: mute               # mute | keep | duck
+    audio: none               # none | keep | duck
   text:
     enabled: true
     template: "{_date_taken}\n{_location}"

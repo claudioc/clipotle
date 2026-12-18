@@ -1,0 +1,62 @@
+# clipotle
+
+Declarative CLI video assembler powered by FFmpeg.
+
+`clipotle` turns directories of photos and short video clips into reproducible MP4 montages driven by a versionable `clipotle.yaml` manifest.
+
+## Prerequisites
+
+- Rust toolchain (`rustc` / `cargo`)
+- `ffmpeg` and `ffprobe` installed and available in `PATH` (optional for basic photo-only `init`, required for video metadata extraction and future `render` support)
+
+## Build
+
+```bash
+cargo build --release
+```
+
+## Usage
+
+Show top-level or subcommand help:
+
+```bash
+cargo run -- --help
+cargo run -- init --help
+```
+
+Generate a `clipotle.yaml` manifest from a directory of photos and/or video clips:
+
+```bash
+cargo run -- init ./media
+```
+
+Options for `init`:
+
+- `-o, --output <PATH>`: target path for the generated manifest (default: `clipotle.yaml` in the current directory).
+- `-m, --media-type <all|photo|video>`: filter which media types to include (default: `all`; also accepts `photos` / `videos`).
+- `--first <N>`: keep only the `N` oldest clips (must be >= 1; conflicts with `--last`).
+- `--last <N>`: keep only the `N` most recent clips, still ordered chronologically (must be >= 1; conflicts with `--first`).
+- `-f, --force`: overwrite the target manifest if it already exists (without `--force`, `init` aborts to protect manual edits).
+
+`init` scans supported image (`jpg`, `jpeg`, `png`, `webp`, `heic`, `heif`, `tif`, `tiff`) and video (`mp4`, `mov`, `m4v`, `mkv`, `avi`, `webm`) files in parallel, extracts EXIF / `ffprobe` metadata (falling back to file modification time), sorts clips chronologically, and writes relative `src` paths.
+
+Validate a manifest and environment before rendering:
+
+```bash
+cargo run -- doctor                 # defaults to ./clipotle.yaml
+cargo run -- doctor path/to/proj.yaml
+```
+
+`doctor` verifies `ffmpeg` and `ffprobe` versions (including `drawtext` filter support), checks that the YAML manifest exists and passes schema validation, verifies that all enabled clip sources (and optional background audio track) are readable, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
+
+## Running Tests
+
+```bash
+cargo test
+```
+
+## Architecture & Design Docs
+
+- [ADR-0001: Core Architecture and FFmpeg Pipeline](docs/adr/0001-architecture-and-pipeline.md)
+- [ADR-0002: Project Manifest Schema (`clipotle.yaml`)](docs/adr/0002-manifest-schema.md)
+- [ADR-0003: Manifest Update Command (`update`)](docs/adr/0003-manifest-update-command.md)

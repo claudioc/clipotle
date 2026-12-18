@@ -1,0 +1,85 @@
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+
+/// Top-level CLI parser for clipotle.
+#[derive(Debug, Parser)]
+#[command(
+    name = "clipotle",
+    version,
+    about = "Declarative CLI video assembler powered by FFmpeg",
+    long_about = "Generate and render reproducible photo/video montage projects from a declarative clipotle.yaml manifest."
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Commands,
+}
+
+/// Supported CLI subcommands.
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Scan a media directory and generate a clipotle.yaml project manifest.
+    Init(InitArgs),
+
+    /// Validate a clipotle.yaml manifest, paths, permissions, and external tools.
+    Doctor(DoctorArgs),
+
+    /// Render a video from a clipotle.yaml project manifest (not yet implemented).
+    Render(RenderArgs),
+}
+
+/// Media type filter for `clipotle init`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum MediaFilter {
+    /// Include both photos and video clips.
+    All,
+    /// Include only photo files.
+    #[value(alias = "photos")]
+    Photo,
+    /// Include only video files.
+    #[value(alias = "videos")]
+    Video,
+}
+
+/// Arguments for the `init` subcommand.
+#[derive(Debug, Args)]
+pub struct InitArgs {
+    /// Directory containing source photos and/or video clips.
+    pub input_dir: PathBuf,
+
+    /// Path where the generated manifest will be written.
+    #[arg(short, long, default_value = "clipotle.yaml")]
+    pub output: PathBuf,
+
+    /// Filter which media types to include in the manifest.
+    #[arg(short = 'm', long = "media-type", value_enum, default_value_t = MediaFilter::All)]
+    pub media_type: MediaFilter,
+
+    /// Keep only the N oldest clips (chronologically).
+    #[arg(long, value_name = "N", conflicts_with = "last")]
+    pub first: Option<NonZeroUsize>,
+
+    /// Keep only the N most recent clips (still ordered chronologically).
+    #[arg(long, value_name = "N", conflicts_with = "first")]
+    pub last: Option<NonZeroUsize>,
+
+    /// Overwrite the manifest file if it already exists.
+    #[arg(short, long)]
+    pub force: bool,
+}
+
+/// Arguments for the `doctor` subcommand.
+#[derive(Debug, Args)]
+pub struct DoctorArgs {
+    /// Path to the clipotle.yaml manifest file.
+    #[arg(default_value = "clipotle.yaml")]
+    pub manifest: PathBuf,
+}
+
+/// Arguments for the `render` subcommand.
+#[derive(Debug, Args)]
+pub struct RenderArgs {
+    /// Path to the clipotle.yaml manifest file.
+    #[arg(default_value = "clipotle.yaml")]
+    pub manifest: PathBuf,
+}

@@ -1,0 +1,386 @@
+use anyhow::{Result, bail};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Supported manifest schema version.
+pub const MANIFEST_VERSION: u32 = 1;
+
+/// Auto-extracted metadata keys permitted with a leading `_` inside `clips[].meta`.
+pub const ALLOWED_AUTO_META_KEYS: &[&str] = &[
+    "_date_taken",
+    "_location",
+    "_caption",
+    "_camera",
+    "_duration",
+];
+
+/// Top-level representation of `clipotle.yaml` (see ADR-0002).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Manifest {
+    pub version: u32,
+    pub project: ProjectConfig,
+    pub defaults: DefaultsConfig,
+    pub clips: Vec<ClipEntry>,
+}
+
+/// Output-level settings applied once to the final rendered video.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProjectConfig {
+    pub output: String,
+    pub resolution: String,
+    pub fps: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub meta: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<ProjectAudioConfig>,
+}
+
+/// Optional background music configuration at the project level.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProjectAudioConfig {
+    pub track: String,
+    #[serde(default = "default_audio_volume")]
+    pub volume: f32,
+    #[serde(default = "default_audio_fade_out")]
+    pub fade_out: f32,
+}
+
+/// Default settings inherited by every clip and overridable per clip.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DefaultsConfig {
+    pub fit: FitMode,
+    pub date_format: String,
+    pub transition: TransitionConfig,
+    pub photo: PhotoDefaults,
+    pub video: VideoDefaults,
+    pub text: TextConfig,
+}
+
+/// Canvas fitting strategy for media whose aspect ratio differs from `project.resolution`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum FitMode {
+    Crop,
+    BlurPillarbox,
+    Pad,
+}
+
+/// Transition configuration between adjacent clips.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TransitionConfig {
+    #[serde(rename = "type")]
+    pub kind: TransitionType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f32>,
+}
+
+/// Transition types supported during Stage 2 assembly.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TransitionType {
+    Cut,
+    Crossfade,
+}
+
+/// Default settings for photo clips.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PhotoDefaults {
+    pub duration: f32,
+    pub ken_burns: KenBurnsConfig,
+}
+
+/// Ken Burns motion effect configuration.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KenBurnsConfig {
+    pub enabled: bool,
+    pub zoom: f32,
+    pub direction: KenBurnsDirection,
+}
+
+/// Direction of the Ken Burns zoom effect.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum KenBurnsDirection {
+    Auto,
+    In,
+    Out,
+}
+
+/// Default settings for video clips.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VideoDefaults {
+    pub duration: f32,
+    pub audio: VideoAudioMode,
+}
+
+/// Handling of original audio tracks on video clips.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum VideoAudioMode {
+    None,
+    Keep,
+    Duck,
+}
+
+/// Full text overlay configuration for project-level or clip-level text.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TextConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub template: String,
+    pub position: TextPosition,
+    pub font: String,
+    pub font_size: u32,
+    pub color: String,
+    pub margin: u32,
+}
+
+/// 3x3 cardinal grid positions for text overlays.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub enum TextPosition {
+    NW,
+    N,
+    NE,
+    W,
+    C,
+    E,
+    SW,
+    S,
+    SE,
+}
+
+impl<'de> Deserialize<'de> for TextPosition {
+    /// Accepts cardinal codes case-insensitively as well as `"center"` for `C`.
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        match raw.trim().to_ascii_uppercase().as_str() {
+            "NW" => Ok(Self::NW),
+            "N" => Ok(Self::N),
+            "NE" => Ok(Self::NE),
+            "W" => Ok(Self::W),
+            "C" | "CENTER" => Ok(Self::C),
+            "E" => Ok(Self::E),
+            "SW" => Ok(Self::SW),
+            "S" => Ok(Self::S),
+            "SE" => Ok(Self::SE),
+            _ => Err(serde::de::Error::custom(format!(
+                "invalid text position '{raw}': expected one of NW, N, NE, W, C, center, E, SW, S, SE"
+            ))),
+        }
+    }
+}
+
+/// Partial override for Ken Burns settings on an individual clip.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KenBurnsPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<KenBurnsDirection>,
+}
+
+/// Supports either a boolean shorthand (`ken_burns: false`) or a partial config object.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum KenBurnsOverride {
+    Enabled(bool),
+    Patch(KenBurnsPatch),
+}
+
+/// Partial override for text overlay settings on an individual clip.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TextPatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<TextPosition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin: Option<u32>,
+}
+
+/// Supports `text: false`, `text: "template"`, or a partial config object.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum TextOverride {
+    Enabled(bool),
+    Template(String),
+    Patch(TextPatch),
+}
+
+/// Single media entry in `clips`, with optional metadata and per-clip overrides.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ClipEntry {
+    pub src: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub meta: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<FitMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim_start: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ken_burns: Option<KenBurnsOverride>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<VideoAudioMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextOverride>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<TransitionConfig>,
+}
+
+impl Manifest {
+    /// Creates a starter manifest with sensible defaults and the given list of clips.
+    pub fn with_defaults(clips: Vec<ClipEntry>) -> Self {
+        Self {
+            version: MANIFEST_VERSION,
+            project: ProjectConfig {
+                output: "out/video.mp4".to_string(),
+                resolution: "1920x1080".to_string(),
+                fps: 30,
+                meta: BTreeMap::new(),
+                text: None,
+                audio: None,
+            },
+            defaults: DefaultsConfig {
+                fit: FitMode::BlurPillarbox,
+                date_format: "%Y-%m-%d".to_string(),
+                transition: TransitionConfig {
+                    kind: TransitionType::Crossfade,
+                    duration: Some(0.3),
+                },
+                photo: PhotoDefaults {
+                    duration: 2.5,
+                    ken_burns: KenBurnsConfig {
+                        enabled: true,
+                        zoom: 1.08,
+                        direction: KenBurnsDirection::Auto,
+                    },
+                },
+                video: VideoDefaults {
+                    duration: 2.0,
+                    audio: VideoAudioMode::None,
+                },
+                text: TextConfig {
+                    enabled: true,
+                    template: "{_date_taken}\n{_caption}".to_string(),
+                    position: TextPosition::SE,
+                    font: "Helvetica".to_string(),
+                    font_size: 36,
+                    color: "#FFFFFF".to_string(),
+                    margin: 40,
+                },
+            },
+            clips,
+        }
+    }
+
+    /// Validates semantic constraints across the manifest, including `_`-prefixed meta rules.
+    pub fn validate(&self) -> Result<()> {
+        if self.version != MANIFEST_VERSION {
+            bail!(
+                "unsupported manifest version {}: expected {}",
+                self.version,
+                MANIFEST_VERSION
+            );
+        }
+
+        validate_resolution(&self.project.resolution)?;
+
+        if self.project.fps == 0 {
+            bail!("project.fps must be greater than 0");
+        }
+
+        if self.defaults.photo.duration <= 0.0 {
+            bail!("defaults.photo.duration must be greater than 0");
+        }
+
+        if self.defaults.video.duration <= 0.0 {
+            bail!("defaults.video.duration must be greater than 0");
+        }
+
+        // `project.meta` is strictly for user-defined variables; leading `_` is forbidden.
+        for key in self.project.meta.keys() {
+            if key.starts_with('_') {
+                bail!(
+                    "invalid key '{key}' in project.meta: keys starting with '_' are reserved for clipotle"
+                );
+            }
+        }
+
+        // In `clips[].meta`, only known auto-extracted metadata keys may start with `_`.
+        for (idx, clip) in self.clips.iter().enumerate() {
+            if clip.src.trim().is_empty() {
+                bail!("clips[{idx}].src must not be empty");
+            }
+            if let Some(duration) = clip.duration
+                && duration <= 0.0
+            {
+                bail!("clips[{idx}].duration must be greater than 0");
+            }
+            if let Some(trim_start) = clip.trim_start
+                && trim_start < 0.0
+            {
+                bail!("clips[{idx}].trim_start must be >= 0");
+            }
+            for key in clip.meta.keys() {
+                if key.starts_with('_') && !ALLOWED_AUTO_META_KEYS.contains(&key.as_str()) {
+                    bail!(
+                        "invalid key '{key}' in clips[{idx}].meta ({}): keys starting with '_' are reserved for clipotle (allowed auto-extracted keys: {})",
+                        clip.src,
+                        ALLOWED_AUTO_META_KEYS.join(", ")
+                    );
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// Validates that a resolution string has the form `<width>x<height>` with positive integers.
+fn validate_resolution(res: &str) -> Result<()> {
+    let parts: Vec<&str> = res.split('x').collect();
+    if parts.len() != 2 {
+        bail!("invalid project.resolution '{res}': expected '<width>x<height>' (e.g. 1920x1080)");
+    }
+    let width: u32 = parts[0].parse().map_err(|_| {
+        anyhow::anyhow!("invalid width in project.resolution '{res}': expected positive integer")
+    })?;
+    let height: u32 = parts[1].parse().map_err(|_| {
+        anyhow::anyhow!("invalid height in project.resolution '{res}': expected positive integer")
+    })?;
+    if width == 0 || height == 0 {
+        bail!("project.resolution dimensions must be greater than 0 (got '{res}')");
+    }
+    Ok(())
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_audio_volume() -> f32 {
+    0.35
+}
+
+fn default_audio_fade_out() -> f32 {
+    2.0
+}
