@@ -1,6 +1,7 @@
 use crate::manifest::{
-    ClipEntry, EncoderPreset, FitMode, KenBurnsConfig, KenBurnsOverride, Manifest, TextConfig,
-    TextOverride, TextPosition, TransitionConfig, TransitionType, VideoAudioMode, VideoEncoder,
+    ClipEntry, EncoderPreset, FitMode, KenBurnsConfig, KenBurnsOverride, Manifest,
+    SoundtrackShortPolicy, TextConfig, TextOverride, TextPosition, TransitionConfig,
+    TransitionType, VideoAudioMode, VideoEncoder,
 };
 use crate::media::{MediaKind, classify_media};
 use anyhow::{Result, bail};
@@ -18,16 +19,27 @@ pub struct RenderPlan {
     pub preset: EncoderPreset,
     pub output_path: PathBuf,
     pub project_text: Option<ResolvedText>,
-    pub project_audio: Option<ResolvedAudio>,
+    pub project_soundtrack: Option<ResolvedSoundtrack>,
     pub clips: Vec<ResolvedClip>,
 }
 
-/// Resolved background audio track configuration.
+/// Resolved background soundtrack configuration.
 #[derive(Debug, Clone)]
-pub struct ResolvedAudio {
+pub struct ResolvedSoundtrack {
     pub track: PathBuf,
     pub volume: f32,
+    pub start_at: f32,
+    pub fade_in: f32,
     pub fade_out: f32,
+    pub on_short: SoundtrackShortPolicy,
+    pub crossfade: f32,
+}
+
+/// Timeline `[start, end]` window (in seconds) during which a `solo` clip silences the soundtrack.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SoloWindow {
+    pub start: f32,
+    pub end: f32,
 }
 
 /// Computes the default box padding as one third of `font_size` (minimum 1 px).
@@ -119,10 +131,14 @@ pub fn resolve_render_plan(manifest: &Manifest, manifest_dir: &Path) -> Result<R
             .and_then(|cfg| resolve_project_text(cfg, &manifest.project.meta, total))
     };
 
-    let project_audio = manifest.project.audio.as_ref().map(|a| ResolvedAudio {
-        track: resolve_path(manifest_dir, &a.track),
-        volume: a.volume,
-        fade_out: a.fade_out,
+    let project_soundtrack = manifest.project.soundtrack.as_ref().map(|s| ResolvedSoundtrack {
+        track: resolve_path(manifest_dir, &s.track),
+        volume: s.volume,
+        start_at: s.start_at,
+        fade_in: s.fade_in,
+        fade_out: s.fade_out,
+        on_short: s.on_short,
+        crossfade: s.crossfade,
     });
 
     let mut clips = Vec::with_capacity(total);
@@ -139,7 +155,10 @@ pub fn resolve_render_plan(manifest: &Manifest, manifest_dir: &Path) -> Result<R
         let trim_start = clip.trim_start.unwrap_or(0.0);
         let fit = clip.fit.unwrap_or(manifest.defaults.fit);
         let ken_burns = merge_ken_burns(&manifest.defaults.photo.ken_burns, clip.ken_burns.as_ref());
-        let audio = clip.audio.unwrap_or(manifest.defaults.video.audio);
+        let audio = match kind {
+            MediaKind::Video => clip.audio.unwrap_or(manifest.defaults.video.audio),
+            MediaKind::Photo => VideoAudioMode::None,
+        };
         let transition = merge_transition(&manifest.defaults.transition, clip.transition.as_ref());
 
         let vars = build_clip_variables(
@@ -201,9 +220,51 @@ pub fn resolve_render_plan(manifest: &Manifest, manifest_dir: &Path) -> Result<R
         preset: manifest.project.encoding.preset,
         output_path,
         project_text,
-        project_audio,
+        project_soundtrack,
         clips,
     })
+}
+
+/// Computes the assembled timeline duration (in seconds) and merged `[start, end]` windows
+/// for `audio: solo` video clips.
+pub fn compute_timeline_and_solo_windows(plan: &RenderPlan) -> (f32, Vec<SoloWindow>) {
+    let mut cursor = 0.0_f32;
+    let mut raw_windows: Vec<SoloWindow> = Vec::new();
+    let count = plan.clips.len();
+
+    for (i, clip) in plan.clips.iter().enumerate() {
+        let body_start = cursor;
+        let body_end = body_start + clip.duration;
+        if clip.kind == MediaKind::Video && clip.audio == VideoAudioMode::Solo {
+            raw_windows.push(SoloWindow {
+                start: body_start,
+                end: body_end,
+            });
+        }
+
+        let outgoing_trans = if i + 1 < count
+            && clip.transition.kind.xfade_name().is_some()
+            && clip.transition.duration > 0.0
+        {
+            clip.transition.duration
+        } else {
+            0.0
+        };
+        cursor = body_end + outgoing_trans;
+    }
+
+    let mut merged: Vec<SoloWindow> = Vec::with_capacity(raw_windows.len());
+    for win in raw_windows {
+        if let Some(prev) = merged.last_mut()
+            && win.start <= prev.end + 0.05
+        {
+            prev.end = prev.end.max(win.end);
+        } else {
+            merged.push(win);
+        }
+    }
+
+    (cursor, merged)
 }
 
 /// Derives the preview output path by inserting `.preview` before the file extension
@@ -556,4 +617,82 @@ fn resolve_clip_text(
     }
 
     interpolate_text_config(&cfg, vars)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_clip(index: usize, kind: MediaKind, duration: f32, audio: VideoAudioMode, trans_dur: f32) -> ResolvedClip {
+        ResolvedClip {
+            index,
+            total: 3,
+            src_path: PathBuf::from(format!("clip_{index}.mov")),
+            kind,
+            duration,
+            segment_duration: duration,
+            trim_start: 0.0,
+            fit: FitMode::Crop,
+            ken_burns: KenBurnsConfig {
+                enabled: false,
+                zoom: 1.0,
+                direction: crate::manifest::KenBurnsDirection::Auto,
+                quality: crate::manifest::KenBurnsQuality::High,
+            },
+            audio,
+            text: None,
+            project_text: None,
+            transition: ResolvedTransition {
+                kind: if trans_dur > 0.0 {
+                    TransitionType::Crossfade
+                } else {
+                    TransitionType::None
+                },
+                duration: trans_dur,
+            },
+        }
+    }
+
+    fn test_plan(clips: Vec<ResolvedClip>) -> RenderPlan {
+        RenderPlan {
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            encoder: VideoEncoder::Auto,
+            preset: EncoderPreset::Medium,
+            output_path: PathBuf::from("out.mp4"),
+            project_text: None,
+            project_soundtrack: None,
+            clips,
+        }
+    }
+
+    #[test]
+    fn solo_window_middle_clip_without_transitions() {
+        let plan = test_plan(vec![
+            test_clip(1, MediaKind::Video, 2.0, VideoAudioMode::None, 0.0),
+            test_clip(2, MediaKind::Video, 3.0, VideoAudioMode::Solo, 0.0),
+            test_clip(3, MediaKind::Video, 2.5, VideoAudioMode::None, 0.0),
+        ]);
+        let (total, windows) = compute_timeline_and_solo_windows(&plan);
+        assert!((total - 7.5).abs() < 1e-4);
+        assert_eq!(windows.len(), 1);
+        assert!((windows[0].start - 2.0).abs() < 1e-4);
+        assert!((windows[0].end - 5.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn solo_windows_merge_adjacent_clips_and_shift_with_transitions() {
+        let plan = test_plan(vec![
+            test_clip(1, MediaKind::Video, 2.0, VideoAudioMode::None, 0.5),
+            test_clip(2, MediaKind::Video, 2.0, VideoAudioMode::Solo, 0.0),
+            test_clip(3, MediaKind::Video, 1.5, VideoAudioMode::Solo, 0.4),
+            test_clip(4, MediaKind::Video, 2.0, VideoAudioMode::None, 0.0),
+        ]);
+        let (total, windows) = compute_timeline_and_solo_windows(&plan);
+        assert!((total - 8.4).abs() < 1e-4);
+        assert_eq!(windows.len(), 1);
+        assert!((windows[0].start - 2.5).abs() < 1e-4);
+        assert!((windows[0].end - 6.0).abs() < 1e-4);
+    }
 }

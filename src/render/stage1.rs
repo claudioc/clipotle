@@ -227,7 +227,7 @@ fn render_photo_segment(
 }
 
 /// Renders a video clip with `trim_start`, `duration`, configured `fit` mode, text overlays,
-/// and normalized audio (`none` -> silent track, `keep`/`duck` -> original audio if present).
+/// and normalized audio (`none` -> silent track, `keep`/`duck`/`solo` -> original audio if present).
 #[allow(clippy::too_many_arguments)]
 fn render_video_segment(
     plan: &RenderPlan,

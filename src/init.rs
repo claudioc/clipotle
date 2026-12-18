@@ -129,7 +129,9 @@ pub(crate) fn annotate_manifest_yaml(yaml: &str) -> String {
             } else if trimmed.starts_with("quality:") {
                 Some("# high | normal")
             } else if trimmed.starts_with("audio:") {
-                Some("# none | keep | duck")
+                Some("# none | keep | duck | solo")
+            } else if trimmed.starts_with("on_short:") {
+                Some("# loop | fade-out")
             } else if trimmed.starts_with("position:") {
                 Some("# NW | N | NE | W | C | E | SW | S | SE")
             } else {

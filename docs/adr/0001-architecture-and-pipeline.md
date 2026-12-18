@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-18
-- **Related:** [ADR-0002: Project Manifest Schema (`clipotle.yaml`)](./0002-manifest-schema.md), [ADR-0003: Manifest Update Command (`update`)](./0003-manifest-update-command.md)
+- **Related:** [ADR-0002: Project Manifest Schema (`clipotle.yaml`)](./0002-manifest-schema.md), [ADR-0003: Manifest Update Command (`update`)](./0003-manifest-update-command.md), [ADR-0004: Audio Strategy and Soundtrack Alignment](./0004-audio-strategy.md)
 
 ## Context
 

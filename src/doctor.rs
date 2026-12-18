@@ -1,7 +1,8 @@
 use crate::cli::DoctorArgs;
-use crate::manifest::{Manifest, TextOverride, VideoEncoder};
-use crate::media::classify_media;
+use crate::manifest::{Manifest, SoundtrackShortPolicy, TextOverride, VideoEncoder};
+use crate::media::{classify_media, probe_media_duration};
 use crate::render::resolve_video_encoder;
+use crate::resolve::{compute_timeline_and_solo_windows, resolve_render_plan};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashSet};
@@ -107,12 +108,15 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
 
     // 1. Check external tools first so environment diagnostics always run even without a manifest.
     let mut ffmpeg_ok = false;
+    let mut ffprobe_ok = false;
     for tool in ["ffmpeg", "ffprobe"] {
         match check_tool_version(tool) {
             Ok(version) => {
                 rep.ok(tool, format!("{tool}: {version}"));
                 if tool == "ffmpeg" {
                     ffmpeg_ok = true;
+                } else if tool == "ffprobe" {
+                    ffprobe_ok = true;
                 }
             }
             Err(err) => rep.fail(tool, format!("{tool}: {err}")),
@@ -284,6 +288,17 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
         Err(err) => rep.fail("sources", err.to_string()),
     }
 
+    // 4b. Probe configured soundtrack duration and report alignment strategy.
+    if ffprobe_ok && let Some(st) = &manifest.project.soundtrack {
+        let track_path = resolve_path(&manifest_dir, &st.track);
+        if track_path.is_file() {
+            match check_soundtrack(&manifest, &manifest_dir, &track_path) {
+                Ok(msg) => rep.ok("soundtrack", msg),
+                Err(err) => rep.fail("soundtrack", err.to_string()),
+            }
+        }
+    }
+
     // 5. Check fonts referenced by enabled text overlays.
     for font in collect_used_fonts(&manifest) {
         let check_name = format!("font:{font}");
@@ -373,18 +388,62 @@ fn check_sources(
         bail!("manifest contains 0 active clips to process");
     }
 
-    if let Some(audio) = &manifest.project.audio {
-        let audio_path = resolve_path(manifest_dir, &audio.track);
-        File::open(&audio_path).with_context(|| {
+    if let Some(soundtrack) = &manifest.project.soundtrack {
+        let track_path = resolve_path(manifest_dir, &soundtrack.track);
+        File::open(&track_path).with_context(|| {
             format!(
-                "project.audio.track '{}' ('{}') is not readable",
-                audio.track,
-                audio_path.display()
+                "project.soundtrack.track '{}' ('{}') is not readable",
+                soundtrack.track,
+                track_path.display()
             )
         })?;
     }
 
     Ok((active_clips, skipped_clips))
+}
+
+/// Probes the configured soundtrack duration, validates `start_at`, and formats an alignment
+/// summary comparing usable audio length against the estimated video duration.
+fn check_soundtrack(manifest: &Manifest, manifest_dir: &Path, track_path: &Path) -> Result<String> {
+    let st = manifest
+        .project
+        .soundtrack
+        .as_ref()
+        .context("project.soundtrack is missing")?;
+    let track_dur = probe_media_duration(track_path)?;
+    if st.start_at >= track_dur {
+        bail!(
+            "project.soundtrack.start_at ({:.2}s) must be less than track duration ({track_dur:.2}s)",
+            st.start_at
+        );
+    }
+
+    let plan = resolve_render_plan(manifest, manifest_dir)?;
+    let (video_dur, _) = compute_timeline_and_solo_windows(&plan);
+    let usable_dur = (track_dur - st.start_at).max(0.0);
+
+    let summary = if usable_dur >= video_dur {
+        format!(
+            "Soundtrack '{}': track {track_dur:.2}s (usable {usable_dur:.2}s) vs video ~{video_dur:.2}s -> will trim with {:.2}s fade-out.",
+            st.track,
+            st.fade_out.min(video_dur)
+        )
+    } else if st.on_short == SoundtrackShortPolicy::FadeOut {
+        format!(
+            "Soundtrack '{}': track {track_dur:.2}s (usable {usable_dur:.2}s) vs video ~{video_dur:.2}s -> will play once with {:.2}s fade-out.",
+            st.track,
+            st.fade_out.min(usable_dur)
+        )
+    } else {
+        let eff_cf = st.crossfade.min((usable_dur * 0.45).max(0.0));
+        format!(
+            "Soundtrack '{}': track {track_dur:.2}s (usable {usable_dur:.2}s) vs video ~{video_dur:.2}s -> will loop ({eff_cf:.2}s crossfade) with {:.2}s fade-out.",
+            st.track,
+            st.fade_out.min(video_dur)
+        )
+    };
+
+    Ok(summary)
 }
 
 /// Scans `source_dir` (non-recursively) for supported media files not referenced by any entry

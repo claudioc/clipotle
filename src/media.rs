@@ -219,3 +219,46 @@ fn extract_video_ffprobe(path: &Path, meta: &mut BTreeMap<String, String>) -> Op
     meta.insert("_date_taken".to_string(), dt.format("%Y-%m-%d").to_string());
     Some(dt)
 }
+
+/// Probes the container duration (in seconds) of an audio or video file via `ffprobe`.
+pub fn probe_media_duration(path: &Path) -> Result<f32> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(path)
+        .output()
+        .with_context(|| format!("failed to run ffprobe on '{}'", path.display()))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!(
+            "ffprobe failed for '{}': {}",
+            path.display(),
+            stderr.trim()
+        );
+    }
+
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let duration: f32 = raw.trim().parse().with_context(|| {
+        format!(
+            "ffprobe returned invalid duration '{}' for '{}'",
+            raw.trim(),
+            path.display()
+        )
+    })?;
+
+    if !duration.is_finite() || duration <= 0.0 {
+        anyhow::bail!(
+            "probed duration ({duration}) for '{}' must be finite and greater than 0",
+            path.display()
+        );
+    }
+
+    Ok(duration)
+}

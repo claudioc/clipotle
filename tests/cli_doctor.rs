@@ -289,4 +289,176 @@ fn schema_subcommand_outputs_valid_json_schema() {
     assert!(defs.contains_key("EncodingConfig"));
     assert!(defs.contains_key("TransitionType"));
     assert!(defs.contains_key("TextPosition"));
+    assert!(defs.contains_key("ProjectSoundtrackConfig"));
+    assert!(defs.contains_key("SoundtrackShortPolicy"));
+}
+
+#[test]
+fn doctor_reports_soundtrack_alignment_and_validates_start_at() {
+    if !has_ffmpeg_and_ffprobe() {
+        eprintln!("skipping soundtrack doctor test: ffmpeg/ffprobe not found in PATH");
+        return;
+    }
+
+    let tmp = TempDir::new().unwrap();
+    let media_dir = tmp.path().join("media");
+    fs::create_dir(&media_dir).unwrap();
+
+    // Generate two valid small JPEGs.
+    for name in ["IMG_0001.jpg", "IMG_0002.jpg"] {
+        let status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=navy:s=320x240:d=0.1",
+                "-frames:v",
+                "1",
+                media_dir.join(name).to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(status.status.success());
+    }
+
+    // Generate a 2.0s short WAV and a 10.0s longer WAV.
+    let short_wav = tmp.path().join("short.wav");
+    assert!(
+        Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2.0",
+                short_wav.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    let long_wav = tmp.path().join("long.wav");
+    assert!(
+        Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=330:duration=10.0",
+                long_wav.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    let base_manifest = |soundtrack_block: &str| {
+        format!(
+            r##"version: 1
+project:
+  output: out/video.mp4
+  source_dir: media
+{soundtrack_block}
+defaults:
+  fit: crop
+  date_format: "%Y-%m-%d"
+  transition:
+    type: none
+  photo:
+    duration: 2.5
+    ken_burns:
+      enabled: false
+      zoom: 1.0
+      direction: auto
+  video:
+    duration: 2.0
+    audio: none
+  text:
+    enabled: false
+    template: "{{_index}}"
+    position: SE
+    font: Helvetica
+    font_size: 24
+    color: "#FFFFFF"
+    margin: 20
+clips:
+  - file: IMG_0001.jpg
+  - file: IMG_0002.jpg
+"##
+        )
+    };
+
+    // 1. Short track + loop (2s audio vs 5s video).
+    let loop_manifest = tmp.path().join("loop.yaml");
+    fs::write(
+        &loop_manifest,
+        base_manifest(
+            "  soundtrack:\n    track: short.wav\n    on_short: loop\n    crossfade: 0.5\n    fade_out: 1.0",
+        ),
+    )
+    .unwrap();
+    let out_loop = clipotle_cmd()
+        .args(["doctor", loop_manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out_loop.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out_loop.stdout)
+    );
+    let stdout_loop = String::from_utf8_lossy(&out_loop.stdout);
+    assert!(stdout_loop.contains("will loop"), "got: {stdout_loop}");
+
+    // 2. Short track + fade-out.
+    let fade_manifest = tmp.path().join("fade.yaml");
+    fs::write(
+        &fade_manifest,
+        base_manifest("  soundtrack:\n    track: short.wav\n    on_short: fade-out\n    fade_out: 0.8"),
+    )
+    .unwrap();
+    let out_fade = clipotle_cmd()
+        .args(["doctor", fade_manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out_fade.status.success());
+    let stdout_fade = String::from_utf8_lossy(&out_fade.stdout);
+    assert!(stdout_fade.contains("will play once"), "got: {stdout_fade}");
+
+    // 3. Long track + trim.
+    let trim_manifest = tmp.path().join("trim.yaml");
+    fs::write(
+        &trim_manifest,
+        base_manifest("  soundtrack:\n    track: long.wav\n    start_at: 1.0\n    fade_out: 1.0"),
+    )
+    .unwrap();
+    let out_trim = clipotle_cmd()
+        .args(["doctor", trim_manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out_trim.status.success());
+    let stdout_trim = String::from_utf8_lossy(&out_trim.stdout);
+    assert!(stdout_trim.contains("will trim"), "got: {stdout_trim}");
+
+    // 4. Fail when start_at >= track duration.
+    let bad_manifest = tmp.path().join("bad_start.yaml");
+    fs::write(
+        &bad_manifest,
+        base_manifest("  soundtrack:\n    track: short.wav\n    start_at: 5.0"),
+    )
+    .unwrap();
+    let out_bad = clipotle_cmd()
+        .args(["doctor", bad_manifest.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out_bad.status.success());
+    let stdout_bad = String::from_utf8_lossy(&out_bad.stdout);
+    assert!(
+        stdout_bad.contains("start_at") && stdout_bad.contains("must be less than track duration"),
+        "got: {stdout_bad}"
+    );
 }

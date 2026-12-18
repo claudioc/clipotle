@@ -10,6 +10,7 @@ Before making architectural changes, read the ADRs in `docs/adr/`:
 - [ADR-0001: Core Architecture and FFmpeg Pipeline](docs/adr/0001-architecture-and-pipeline.md)
 - [ADR-0002: Project Manifest Schema (`clipotle.yaml`)](docs/adr/0002-manifest-schema.md)
 - [ADR-0003: Manifest Update Command (`update`)](docs/adr/0003-manifest-update-command.md)
+- [ADR-0004: Audio Strategy and Soundtrack Alignment](docs/adr/0004-audio-strategy.md)
 
 ## Repository Layout
 

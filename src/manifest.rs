@@ -37,7 +37,7 @@ pub struct ProjectConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<TextConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audio: Option<ProjectAudioConfig>,
+    pub soundtrack: Option<ProjectSoundtrackConfig>,
 }
 
 /// Video encoding settings grouped under `project.encoding`.
@@ -98,14 +98,33 @@ impl EncoderPreset {
     }
 }
 
-/// Optional background music configuration at the project level.
+/// Policy applied when `project.soundtrack` is shorter than the assembled video.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SoundtrackShortPolicy {
+    /// Loop the track with crossfaded seams until the video ends (default).
+    #[default]
+    Loop,
+    /// Play the track once, fade it out at its end, and leave the rest without music.
+    FadeOut,
+}
+
+/// Optional background soundtrack configuration at the project level.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-pub struct ProjectAudioConfig {
+pub struct ProjectSoundtrackConfig {
     pub track: String,
     #[serde(default = "default_audio_volume")]
     pub volume: f32,
+    #[serde(default)]
+    pub start_at: f32,
+    #[serde(default)]
+    pub fade_in: f32,
     #[serde(default = "default_audio_fade_out")]
     pub fade_out: f32,
+    #[serde(default)]
+    pub on_short: SoundtrackShortPolicy,
+    #[serde(default = "default_audio_crossfade")]
+    pub crossfade: f32,
 }
 
 /// Default settings inherited by every clip and overridable per clip.
@@ -239,6 +258,7 @@ pub enum VideoAudioMode {
     None,
     Keep,
     Duck,
+    Solo,
 }
 
 /// Custom background box styling for `drawtext`.
@@ -410,7 +430,7 @@ impl Manifest {
                 encoding: EncodingConfig::default(),
                 meta: BTreeMap::new(),
                 text: None,
-                audio: None,
+                soundtrack: None,
             },
             defaults: DefaultsConfig {
                 fit: FitMode::BlurPillarbox,
@@ -485,6 +505,27 @@ impl Manifest {
 
         if self.defaults.text.boxed.is_some() && self.defaults.text.box_cfg.is_some() {
             bail!("defaults.text cannot specify both 'boxed' and 'box'");
+        }
+
+        if let Some(st) = &self.project.soundtrack {
+            if st.track.trim().is_empty() {
+                bail!("project.soundtrack.track must not be empty");
+            }
+            if !st.volume.is_finite() || !(0.0..=2.0).contains(&st.volume) {
+                bail!("project.soundtrack.volume must be between 0.0 and 2.0");
+            }
+            if !st.start_at.is_finite() || st.start_at < 0.0 {
+                bail!("project.soundtrack.start_at must be >= 0");
+            }
+            if !st.fade_in.is_finite() || st.fade_in < 0.0 {
+                bail!("project.soundtrack.fade_in must be >= 0");
+            }
+            if !st.fade_out.is_finite() || st.fade_out < 0.0 {
+                bail!("project.soundtrack.fade_out must be >= 0");
+            }
+            if !st.crossfade.is_finite() || st.crossfade < 0.0 {
+                bail!("project.soundtrack.crossfade must be >= 0");
+            }
         }
 
         // `project.meta` is strictly for user-defined variables; leading `_` is forbidden.
@@ -583,5 +624,9 @@ fn default_audio_volume() -> f32 {
 }
 
 fn default_audio_fade_out() -> f32 {
+    2.0
+}
+
+fn default_audio_crossfade() -> f32 {
     2.0
 }

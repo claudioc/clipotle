@@ -49,3 +49,12 @@
 - [x] Update `resolve` and add `orphan_files` detection warning to `clipotle doctor`
 - [x] Update existing tests and add `tests/cli_update.rs` integration tests
 - [x] Update `README.md`, `skills/clipotle/SKILL.md`, `AGENTS.md`, local `clipotle.yaml`, bump version to `0.3.0`, and verify tests/release build
+
+## Milestone 6: Soundtrack & Per-Clip Audio Control (ADR-0004)
+
+- [x] Rename `project.audio` to `project.soundtrack` (`ProjectSoundtrackConfig`) with `track`, `volume`, `start_at`, `fade_in`, `fade_out`, `on_short` (`loop | fade-out`), `crossfade`, semantic validation, and `JsonSchema`
+- [x] Add `solo` variant to `VideoAudioMode` (`none | keep | duck | solo`) and compute timeline `[start, end]` mute windows for `solo` clips in `src/resolve.rs`
+- [x] Update Stage 2 soundtrack muxing in `src/render/mod.rs` to support `start_at`, `fade_in`, `fade_out`, `on_short` (`loop` with `acrossfade` seams vs. `fade-out`), and smooth fade-to-0/fade-back-in volume automation for `solo` clip windows
+- [x] Update `clipotle doctor` to probe soundtrack duration with `ffprobe`, report video vs. audio duration and alignment strategy, and validate `start_at < track_duration`
+- [x] Add unit and integration tests for soundtrack validation, `doctor` audio diagnostics, `on_short` (`loop` and `fade-out`), and `solo` clip windows
+- [x] Update `README.md`, `skills/clipotle/SKILL.md`, `docs/adr/0002-manifest-schema.md`, mark ADR-0004 as `Accepted`, bump `Cargo.toml` version to `0.4.0`, and verify all tests/release build

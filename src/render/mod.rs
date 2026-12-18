@@ -4,13 +4,17 @@ pub mod progress;
 pub mod stage1;
 
 use crate::cli::RenderArgs;
-use crate::manifest::{EncoderPreset, Manifest, VideoAudioMode, VideoEncoder};
+use crate::manifest::{
+    EncoderPreset, Manifest, SoundtrackShortPolicy, VideoAudioMode, VideoEncoder,
+};
+use crate::media::probe_media_duration;
 use crate::render::cache::cache_dir_for_manifest;
 use crate::render::drawtext::{build_drawtext_filter, build_preview_badge_filter};
 use crate::render::progress::ProgressBar;
 use crate::render::stage1::render_real_segment;
 use crate::resolve::{
-    RenderPlan, ResolvedClip, ResolvedTransition, preview_output_path, resolve_render_plan,
+    RenderPlan, ResolvedClip, ResolvedSoundtrack, SoloWindow,
+    compute_timeline_and_solo_windows, preview_output_path, resolve_render_plan,
 };
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
@@ -457,8 +461,8 @@ fn render_preview_segment(
     Ok(seg_path)
 }
 
-/// Runs Stage 2 assembly: hard cuts (`concat -c copy`) or chunked `xfade`/`acrossfade`,
-/// optional `project.text` compositing, and optional `project.audio` muxing.
+/// Runs Stage 2 assembly: hard cuts (`concat -c copy`) or isolated `xfade`/`acrossfade`,
+/// optional `project.text` compositing, and optional `project.soundtrack` muxing.
 #[allow(clippy::too_many_arguments)]
 fn assemble_stage2(
     plan: &RenderPlan,
@@ -472,7 +476,7 @@ fn assemble_stage2(
     jobs: usize,
     ffmpeg_threads: usize,
 ) -> Result<()> {
-    let assembled_video = if plan.project_audio.is_some() {
+    let assembled_video = if plan.project_soundtrack.is_some() {
         work_dir.join("assembled_no_music.mp4")
     } else {
         target_output.to_path_buf()
@@ -494,17 +498,17 @@ fn assemble_stage2(
         )?;
     }
 
-    if let Some(audio) = &plan.project_audio {
-        let total_duration = estimate_total_duration(plan);
+    if let Some(soundtrack) = &plan.project_soundtrack {
+        let (total_duration, solo_windows) = compute_timeline_and_solo_windows(plan);
         let duck_music = plan.clips.iter().any(|c| c.audio == VideoAudioMode::Duck);
         mux_background_audio(
             &assembled_video,
-            &audio.track,
-            audio.volume,
-            audio.fade_out,
+            soundtrack,
             total_duration,
             duck_music,
+            &solo_windows,
             target_output,
+            ffmpeg_threads,
         )?;
     }
 
@@ -799,7 +803,7 @@ fn render_transition_slice(
             "[0:v]setpts=PTS-STARTPTS,fps={fps}[v0];[1:v]setpts=PTS-STARTPTS,fps={fps}[v1];[v0][v1]xfade=transition={xfade_name}:duration={duration:.3}:offset=0[vx]"
         ),
         format!(
-            "[0:a]asetpts=PTS-STARTPTS[a0];[1:a]asetpts=PTS-STARTPTS[a1];[a0][a1]acrossfade=d={duration:.3}[ax]"
+            "[0:a]asetpts=PTS-STARTPTS,apad=whole_dur={duration:.3},atrim=0:{duration:.3}[a0];[1:a]asetpts=PTS-STARTPTS,apad=whole_dur={duration:.3},atrim=0:{duration:.3}[a1];[a0][a1]acrossfade=d={duration:.3}[ax]"
         ),
     ];
 
@@ -862,97 +866,264 @@ fn render_transition_slice(
     run_ffmpeg(&arg_refs).with_context(|| format!("failed to render Stage 2 transition #{index}"))
 }
 
-/// Mixes a background music track onto the assembled video with volume scaling, fade-out,
-/// and optional sidechain ducking under clip audio.
-fn mux_background_audio(
-    video_path: &Path,
-    audio_track: &Path,
-    volume: f32,
-    fade_out: f32,
+/// Ramp duration (in seconds) when fading the soundtrack down/up around `audio: solo` clips.
+const SOLO_RAMP_SECS: f32 = 0.3;
+
+/// Builds the FFmpeg `-filter_complex` graph for mixing `project.soundtrack` (`[1:a]`)
+/// with the assembled video audio (`[0:a]`), handling trim, loop/fade-out, fades, `solo`
+/// windows, and optional sidechain ducking.
+pub(crate) fn build_soundtrack_filter_graph(
+    soundtrack: &ResolvedSoundtrack,
+    track_dur: f32,
     total_duration: f32,
     duck_music: bool,
-    output: &Path,
-) -> Result<()> {
-    let fade_dur = fade_out.min(total_duration).max(0.0);
-    let fade_start = (total_duration - fade_dur).max(0.0);
-    let bg_chain = if fade_dur > 0.0 {
-        format!("[1:a]volume={volume:.3},afade=t=out:st={fade_start:.3}:d={fade_dur:.3}[bg]")
-    } else {
-        format!("[1:a]volume={volume:.3}[bg]")
-    };
+    solo_windows: &[SoloWindow],
+) -> String {
+    let usable_dur = (track_dur - soundtrack.start_at).max(0.0);
+    let mut parts = Vec::new();
+    parts.push("[1:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[st_raw]".to_string());
 
-    let af = if duck_music {
+    if usable_dur >= total_duration {
+        let len_label = "[st_len]";
+        parts.push(format!(
+            "[st_raw]atrim=0:{total_duration:.3},asetpts=PTS-STARTPTS{len_label}"
+        ));
+        append_soundtrack_fades(
+            &mut parts,
+            len_label,
+            "[st_faded]",
+            total_duration,
+            soundtrack.fade_in,
+            soundtrack.fade_out,
+        );
+    } else if soundtrack.on_short == SoundtrackShortPolicy::FadeOut {
+        append_soundtrack_fades(
+            &mut parts,
+            "[st_raw]",
+            "[st_track_faded]",
+            usable_dur,
+            soundtrack.fade_in,
+            soundtrack.fade_out,
+        );
+        parts.push(format!(
+            "[st_track_faded]apad=whole_dur={total_duration:.3},atrim=0:{total_duration:.3},asetpts=PTS-STARTPTS[st_faded]"
+        ));
+    } else {
+        let raw_cf = soundtrack.crossfade.min((usable_dur * 0.45).max(0.0));
+        let cf = if raw_cf >= 0.01 { raw_cf } else { 0.0 };
+        let step = (usable_dur - cf).max(0.05);
+
+        let mut covered = usable_dur;
+        let mut copies = 1usize;
+        while covered + 0.001 < total_duration {
+            covered += step;
+            copies += 1;
+        }
+        copies = copies.max(2);
+
+        let split_labels: Vec<String> = (0..copies).map(|i| format!("[l{i}]")).collect();
+        parts.push(format!(
+            "[st_raw]asplit={copies}{}",
+            split_labels.join("")
+        ));
+
+        if cf > 0.0 {
+            let mut prev = split_labels[0].clone();
+            for (idx, next_lbl) in split_labels.iter().enumerate().skip(1) {
+                let out_lbl = if idx + 1 == copies {
+                    "[st_looped]".to_string()
+                } else {
+                    format!("[lm{idx}]")
+                };
+                parts.push(format!(
+                    "{prev}{next_lbl}acrossfade=d={cf:.3}:c1=tri:c2=tri{out_lbl}"
+                ));
+                prev = out_lbl;
+            }
+        } else {
+            parts.push(format!(
+                "{}concat=n={copies}:v=0:a=1[st_looped]",
+                split_labels.join("")
+            ));
+        }
+
+        parts.push(format!(
+            "[st_looped]atrim=0:{total_duration:.3},asetpts=PTS-STARTPTS[st_len]"
+        ));
+        append_soundtrack_fades(
+            &mut parts,
+            "[st_len]",
+            "[st_faded]",
+            total_duration,
+            soundtrack.fade_in,
+            soundtrack.fade_out,
+        );
+    }
+
+    if solo_windows.is_empty() {
+        parts.push(format!("[st_faded]volume={:.3}[bg]", soundtrack.volume));
+    } else {
+        let mut factors = Vec::with_capacity(solo_windows.len());
+        for win in solo_windows {
+            factors.push(build_solo_window_expr(win, total_duration));
+        }
+        let expr = format!("{:.3}*{}", soundtrack.volume, factors.join("*"));
+        parts.push(format!("[st_faded]volume='{expr}':eval=frame[bg]"));
+    }
+
+    if duck_music {
+        parts.push("[0:a]asplit=2[fg][sc]".to_string());
+        parts.push(
+            "[bg][sc]sidechaincompress=threshold=0.03:ratio=6:attack=50:release=300[bg_ducked]"
+                .to_string(),
+        );
+        parts.push(
+            "[fg][bg_ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]"
+                .to_string(),
+        );
+    } else {
+        parts.push(
+            "[0:a][bg]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]"
+                .to_string(),
+        );
+    }
+
+    parts.join(";")
+}
+
+/// Appends optional `fade_in` and `fade_out` `afade` stages over an audio span of `span_dur` seconds.
+fn append_soundtrack_fades(
+    parts: &mut Vec<String>,
+    in_label: &str,
+    out_label: &str,
+    span_dur: f32,
+    fade_in: f32,
+    fade_out: f32,
+) {
+    let fin = fade_in.min(span_dur).max(0.0);
+    let fout = fade_out.min(span_dur).max(0.0);
+    let mut filters = Vec::new();
+    if fin > 0.005 {
+        filters.push(format!("afade=t=in:st=0:d={fin:.3}"));
+    }
+    if fout > 0.005 {
+        let fade_start = (span_dur - fout).max(0.0);
+        filters.push(format!("afade=t=out:st={fade_start:.3}:d={fout:.3}"));
+    }
+
+    if filters.is_empty() {
+        parts.push(format!("{in_label}anull{out_label}"));
+    } else {
+        parts.push(format!("{in_label}{}{out_label}", filters.join(",")));
+    }
+}
+
+/// Builds a smooth `[0.0..=1.0]` FFmpeg `volume` multiplier expression for a single `solo` window.
+fn build_solo_window_expr(win: &SoloWindow, total_duration: f32) -> String {
+    let down_start = (win.start - SOLO_RAMP_SECS).max(0.0);
+    let down_len = win.start - down_start;
+    let up_end = (win.end + SOLO_RAMP_SECS).min(total_duration);
+    let up_len = up_end - win.end;
+
+    let mut inner = if up_len > 0.005 {
         format!(
-            "{bg_chain};[0:a]asplit=2[fg][sc];[bg][sc]sidechaincompress=threshold=0.03:ratio=6:attack=50:release=300[bg_ducked];[fg][bg_ducked]amix=inputs=2:duration=first:dropout_transition=0[aout]"
+            "if(between(t\\,{:.3}\\,{:.3})\\,((t-{:.3})/{up_len:.3})\\,1)",
+            win.end, up_end, win.end
         )
     } else {
-        format!("{bg_chain};[0:a][bg]amix=inputs=2:duration=first:dropout_transition=0[aout]")
+        "1".to_string()
     };
 
-    run_ffmpeg_with_progress(
-        &[
-            "-y",
-            "-v",
-            "error",
-            "-i",
-            &video_path.to_string_lossy(),
-            "-i",
-            &audio_track.to_string_lossy(),
-            "-filter_complex",
-            &af,
-            "-map",
-            "0:v",
-            "-map",
-            "[aout]",
-            "-c:v",
-            "copy",
-            "-c:a",
-            "aac",
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            "-shortest",
-            "-movflags",
-            "+faststart",
-            &output.to_string_lossy(),
-        ],
-        "Stage 2 (audio mux)",
+    inner = format!(
+        "if(between(t\\,{:.3}\\,{:.3})\\,0\\,{inner})",
+        win.start, win.end
+    );
+
+    if down_len > 0.005 {
+        inner = format!(
+            "if(between(t\\,{down_start:.3}\\,{:.3})\\,(({:.3}-t)/{down_len:.3})\\,{inner})",
+            win.start, win.start
+        );
+    }
+
+    format!("({inner})")
+}
+
+/// Mixes `project.soundtrack` onto the assembled video, probing its duration to apply
+/// trim, seamless looping, fade-in/fade-out, `solo` clip mute windows, and sidechain ducking.
+fn mux_background_audio(
+    video_path: &Path,
+    soundtrack: &ResolvedSoundtrack,
+    total_duration: f32,
+    duck_music: bool,
+    solo_windows: &[SoloWindow],
+    output: &Path,
+    ffmpeg_threads: usize,
+) -> Result<()> {
+    let track_dur = probe_media_duration(&soundtrack.track)?;
+    if soundtrack.start_at >= track_dur {
+        bail!(
+            "project.soundtrack.start_at ({:.2}s) must be less than track duration ({:.2}s)",
+            soundtrack.start_at,
+            track_dur
+        );
+    }
+
+    let af = build_soundtrack_filter_graph(
+        soundtrack,
+        track_dur,
         total_duration,
-    )
-    .context("Stage 2 background audio mux failed")
-}
+        duck_music,
+        solo_windows,
+    );
 
-/// Computes the expected duration of a batch of clips after subtracting crossfade overlaps.
-fn compute_batch_duration(durations: &[f32], transitions: &[ResolvedTransition]) -> f32 {
-    if durations.is_empty() {
-        return 0.0;
-    }
-    let mut total = durations[0];
-    for i in 1..durations.len() {
-        let overlap = if transitions[i - 1].kind.xfade_name().is_some() {
-            transitions[i - 1]
-                .duration
-                .min((total - 0.05).max(0.0))
-                .min((durations[i] - 0.05).max(0.0))
-        } else {
-            0.0
-        };
-        total = total + durations[i] - overlap;
-    }
-    total
-}
+    let threads_str = ffmpeg_threads.to_string();
+    let start_str = format!("{:.3}", soundtrack.start_at);
+    let mut args: Vec<String> = vec![
+        "-y".to_string(),
+        "-v".to_string(),
+        "error".to_string(),
+        "-threads".to_string(),
+        threads_str.clone(),
+        "-filter_threads".to_string(),
+        threads_str.clone(),
+        "-filter_complex_threads".to_string(),
+        threads_str,
+        "-i".to_string(),
+        video_path.to_string_lossy().to_string(),
+    ];
 
-/// Estimates the total timeline duration of a `RenderPlan` for audio fade-out calculation.
-fn estimate_total_duration(plan: &RenderPlan) -> f32 {
-    let durs: Vec<f32> = plan.clips.iter().map(|c| c.segment_duration).collect();
-    let trans: Vec<ResolvedTransition> = plan
-        .clips
-        .iter()
-        .take(plan.clips.len().saturating_sub(1))
-        .map(|c| c.transition)
-        .collect();
-    compute_batch_duration(&durs, &trans)
+    if soundtrack.start_at > 0.0 {
+        args.push("-ss".to_string());
+        args.push(start_str);
+    }
+
+    args.extend([
+        "-i".to_string(),
+        soundtrack.track.to_string_lossy().to_string(),
+        "-filter_complex".to_string(),
+        af,
+        "-map".to_string(),
+        "0:v".to_string(),
+        "-map".to_string(),
+        "[aout]".to_string(),
+        "-c:v".to_string(),
+        "copy".to_string(),
+        "-c:a".to_string(),
+        "aac".to_string(),
+        "-ar".to_string(),
+        "48000".to_string(),
+        "-ac".to_string(),
+        "2".to_string(),
+        "-shortest".to_string(),
+        "-movflags".to_string(),
+        "+faststart".to_string(),
+        output.to_string_lossy().to_string(),
+    ]);
+
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_ffmpeg_with_progress(&arg_refs, "Stage 2 (audio mux)", total_duration)
+        .context("Stage 2 background soundtrack mux failed")
 }
 
 /// Executes `ffmpeg` with `-progress pipe:1 -nostats` and updates a live `ProgressBar`
@@ -1069,4 +1240,65 @@ fn open_in_default_player(path: &Path) -> Result<()> {
         bail!("failed to open '{}' (exit status {status})", path.display());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_soundtrack(on_short: SoundtrackShortPolicy) -> ResolvedSoundtrack {
+        ResolvedSoundtrack {
+            track: PathBuf::from("music.mp3"),
+            volume: 0.4,
+            start_at: 0.0,
+            fade_in: 0.5,
+            fade_out: 2.0,
+            on_short,
+            crossfade: 1.5,
+        }
+    }
+
+    #[test]
+    fn soundtrack_graph_trims_when_track_is_longer() {
+        let st = sample_soundtrack(SoundtrackShortPolicy::Loop);
+        let graph = build_soundtrack_filter_graph(&st, 30.0, 10.0, false, &[]);
+        assert!(graph.contains("atrim=0:10.000"));
+        assert!(graph.contains("afade=t=in:st=0:d=0.500"));
+        assert!(graph.contains("afade=t=out:st=8.000:d=2.000"));
+        assert!(graph.contains("[st_faded]volume=0.400[bg]"));
+        assert!(graph.contains("amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]"));
+    }
+
+    #[test]
+    fn soundtrack_graph_loops_with_acrossfade_when_short() {
+        let st = sample_soundtrack(SoundtrackShortPolicy::Loop);
+        let graph = build_soundtrack_filter_graph(&st, 6.0, 14.0, false, &[]);
+        assert!(graph.contains("asplit="));
+        assert!(graph.contains("acrossfade=d=1.500:c1=tri:c2=tri"));
+        assert!(graph.contains("atrim=0:14.000"));
+        assert!(graph.contains("afade=t=out:st=12.000:d=2.000"));
+    }
+
+    #[test]
+    fn soundtrack_graph_fade_out_pads_with_apad_when_short() {
+        let st = sample_soundtrack(SoundtrackShortPolicy::FadeOut);
+        let graph = build_soundtrack_filter_graph(&st, 6.0, 15.0, true, &[]);
+        assert!(graph.contains("afade=t=out:st=4.000:d=2.000"));
+        assert!(graph.contains("apad=whole_dur=15.000,atrim=0:15.000"));
+        assert!(graph.contains("sidechaincompress="));
+    }
+
+    #[test]
+    fn soundtrack_graph_applies_solo_volume_envelope() {
+        let st = sample_soundtrack(SoundtrackShortPolicy::Loop);
+        let solo = vec![SoloWindow {
+            start: 2.0,
+            end: 5.0,
+        }];
+        let graph = build_soundtrack_filter_graph(&st, 20.0, 10.0, false, &solo);
+        assert!(graph.contains(":eval=frame[bg]"));
+        assert!(graph.contains("between(t\\,1.700\\,2.000)"));
+        assert!(graph.contains("between(t\\,2.000\\,5.000)\\,0\\,"));
+        assert!(graph.contains("between(t\\,5.000\\,5.300)"));
+    }
 }

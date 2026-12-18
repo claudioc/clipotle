@@ -416,3 +416,67 @@ fn init_respects_first_and_last_options() {
         .unwrap();
     assert!(!zero.status.success());
 }
+
+#[test]
+fn manifest_validates_soundtrack_and_solo_audio_mode() {
+    let valid_yaml = r##"
+version: 1
+project:
+  output: out/video.mp4
+  source_dir: media
+  soundtrack:
+    track: assets/song.mp3
+    volume: 0.4
+    start_at: 2.0
+    fade_in: 0.5
+    fade_out: 1.5
+    on_short: fade-out
+    crossfade: 1.0
+defaults:
+  fit: crop
+  date_format: "%Y-%m-%d"
+  photo:
+    duration: 2.5
+    ken_burns:
+      enabled: true
+      zoom: 1.08
+      direction: auto
+  video:
+    duration: 2.0
+    audio: none
+  text:
+    enabled: false
+    template: "{_date_taken}"
+    position: SE
+    font: Helvetica
+    font_size: 24
+    color: "#FFFFFF"
+    margin: 20
+clips:
+  - file: cat.mov
+    audio: solo
+"##;
+    let parsed: Manifest = serde_yml::from_str(valid_yaml).unwrap();
+    assert!(parsed.validate().is_ok());
+
+    for (needle, replacement, err_substr) in [
+        ("volume: 0.4", "volume: 2.5", "project.soundtrack.volume"),
+        ("start_at: 2.0", "start_at: -1.0", "project.soundtrack.start_at"),
+        ("fade_in: 0.5", "fade_in: -0.5", "project.soundtrack.fade_in"),
+        ("fade_out: 1.5", "fade_out: -0.1", "project.soundtrack.fade_out"),
+        ("crossfade: 1.0", "crossfade: -0.2", "project.soundtrack.crossfade"),
+        (
+            "track: assets/song.mp3",
+            "track: \"\"",
+            "project.soundtrack.track",
+        ),
+    ] {
+        let bad_yaml = valid_yaml.replace(needle, replacement);
+        let m: Manifest = serde_yml::from_str(&bad_yaml).unwrap();
+        let err = m.validate().unwrap_err().to_string();
+        assert!(
+            err.contains(err_substr),
+            "expected '{err_substr}' in '{err}'"
+        );
+    }
+}

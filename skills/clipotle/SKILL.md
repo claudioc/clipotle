@@ -18,7 +18,7 @@ Follow this interactive loop step by step:
    - **Framing (`fit`)**: `blur-pillarbox` (blurred backdrop behind mismatched aspect ratios, default), `crop` (fill frame), or `pad` (black bars).
    - **Pacing & motion**: photo duration (default `2.5s`), video clip duration (default `2.0s`), Ken Burns on/off (`quality: high | normal`, `zoom: 1.08`), and transitions (`none`, `crossfade`, `fadeblack`, `dissolve`, `slideleft`, etc., with duration e.g. `0.3s`).
    - **Text overlays**: whether to show dates/captions/locations (`defaults.text`), a project-wide title/watermark or debug filename (`project.text`), cardinal position (`NW`..`SE`, `C`), and whether to enable `boxed: true` for contrast.
-   - **Audio**: optional background music track (`project.audio.track`, `volume`, `fade_out`) and video clip audio mode (`none`, `keep`, `duck`).
+   - **Audio**: optional background soundtrack (`project.soundtrack`: `track`, `volume`, `start_at`, `fade_in`, `fade_out`, `on_short: loop | fade-out`, `crossfade`) and per-clip video audio mode (`none`, `keep`, `duck`, `solo`). Use `solo` to fade the soundtrack smoothly down to silence for a single clip (for example a cute moment or spoken clip) and back in afterward.
 
 2. **Generate the starter manifest**
    ```bash
@@ -74,10 +74,14 @@ project:
     color: "#FFFFFF"          # optional (default: #FFFFFF)
     margin: 40                # optional (default: 40)
     boxed: true               # optional: auto-inverted background box (mutually exclusive with `box`)
-  audio:                      # optional background music
+  soundtrack:                 # optional background soundtrack
     track: assets/music.mp3
-    volume: 0.35
-    fade_out: 2.0
+    volume: 0.35              # 0.0..=2.0 (default: 0.35)
+    start_at: 0.0             # seconds offset into track (default: 0.0)
+    fade_in: 0.5              # seconds (default: 0.0)
+    fade_out: 2.0             # seconds (default: 2.0)
+    on_short: loop            # loop | fade-out (default: loop)
+    crossfade: 2.0            # loop-seam crossfade in seconds (default: 2.0)
 
 defaults:
   fit: blur-pillarbox         # crop | blur-pillarbox | pad
@@ -94,7 +98,7 @@ defaults:
       quality: high           # high (4x smooth) | normal (2x faster)
   video:
     duration: 2.0
-    audio: none               # none | keep | duck
+    audio: none               # none | keep | duck | solo
   text:
     enabled: true
     template: "{_date_taken}\n{_caption}"
@@ -128,3 +132,4 @@ clips:
   - Built-in read-only placeholders available in templates: `{_index}`, `{_total}`, `{_filename}`, `{_stem}`, `{_type}`.
 - **`boxed` vs `box`:** never set both `boxed` and `box` on the same `text` block.
 - **Empty placeholder lines:** lines whose placeholders all resolve to empty are stripped automatically.
+- **Soundtrack bounds:** `project.soundtrack.volume` must be in `0.0..=2.0`; timing fields (`start_at`, `fade_in`, `fade_out`, `crossfade`) must be `>= 0`; and `start_at` must be strictly less than the probed track duration.

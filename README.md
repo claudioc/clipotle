@@ -64,7 +64,7 @@ cargo run doctor path/to/proj.yaml
 cargo run doctor --json          # structured JSON output for scripts / AI agents
 ```
 
-`doctor` verifies `ffmpeg` and `ffprobe` versions (including `drawtext` filter support and available H.264 encoders such as `libx264` / `h264_videotoolbox`), checks that the YAML manifest exists and passes schema validation, verifies that `project.source_dir`, all non-skipped clip files (and optional background audio track) are readable, warns about any untracked orphan media files in `project.source_dir`, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
+`doctor` verifies `ffmpeg` and `ffprobe` versions (including `drawtext` filter support and available H.264 encoders such as `libx264` / `h264_videotoolbox`), checks that the YAML manifest exists and passes schema validation, verifies that `project.source_dir`, all non-skipped clip files (and any configured `project.soundtrack.track`) are readable, probes soundtrack duration to report whether it will trim, loop with crossfade, or play once with fade-out (and validates `start_at < track_duration`), warns about any untracked orphan media files in `project.source_dir`, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
 
 Render a video (or a fast placeholder preview) from a manifest:
 
@@ -86,6 +86,11 @@ Encoding settings (`resolution`, `fps`, `encoder`, and `preset`) are configured 
 
 - `encoder`: `auto` (default, prefers `videotoolbox` when available and falls back to `x264`), `x264` (portable software encoding at CRF 18), or `videotoolbox` (macOS hardware encoding at `-q:v 70` for faster renders with ~20-40% larger files).
 - `preset`: `fast`, `medium` (default), or `slow` (used by `x264`; trades encoding speed vs file size while keeping visual quality consistent at CRF 18).
+
+Background soundtrack and per-clip audio mixing (see [ADR-0004](docs/adr/0004-audio-strategy.md)):
+
+- `project.soundtrack`: configures a single background audio file (`track`), gain (`volume`, default `0.35`, range `0.0..=2.0`), optional track seek offset (`start_at`, default `0.0`), `fade_in` (default `0.0`), `fade_out` (default `2.0`), and short-track handling (`on_short`: `loop` with `crossfade` seams defaulting to `2.0s`, or `fade-out` to play once and fade out).
+- `defaults.video.audio` and `clips[].audio`: control each video clip's original audio with `none` (mute clip, soundtrack plays), `keep` (layer clip audio with soundtrack), `duck` (lower soundtrack under clip audio), or `solo` (fade soundtrack smoothly to 0 during that clip and back in afterward).
 
 Export the JSON Schema for `clipotle.yaml` (useful for IDE autocompletion with `yaml-language-server` and AI agents):
 
@@ -109,6 +114,7 @@ cargo test
 - [ADR-0001: Core Architecture and FFmpeg Pipeline](docs/adr/0001-architecture-and-pipeline.md)
 - [ADR-0002: Project Manifest Schema (`clipotle.yaml`)](docs/adr/0002-manifest-schema.md)
 - [ADR-0003: Manifest Update Command (`update`)](docs/adr/0003-manifest-update-command.md)
+- [ADR-0004: Audio Strategy and Soundtrack Alignment](docs/adr/0004-audio-strategy.md)
 
 ## Contributing
 
