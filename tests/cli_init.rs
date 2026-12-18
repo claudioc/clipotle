@@ -270,7 +270,7 @@ clips:
     manifest.validate().unwrap();
     let proj_text = manifest.project.text.unwrap();
     assert_eq!(proj_text.position, TextPosition::C);
-    assert_eq!(proj_text.font, "Helvetica");
+    assert_eq!(proj_text.font, clipotle::manifest::default_text_font());
     assert_eq!(proj_text.font_size, 26);
     assert_eq!(proj_text.color, "#FFFFFF");
     assert_eq!(proj_text.margin, 40);
