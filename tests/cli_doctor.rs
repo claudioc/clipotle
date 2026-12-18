@@ -211,6 +211,7 @@ fn doctor_succeeds_on_valid_project_when_ffmpeg_installed() {
     assert!(stdout.contains("ffmpeg:"));
     assert!(stdout.contains("ffprobe:"));
     assert!(stdout.contains("drawtext"));
+    assert!(stdout.contains("xfade"));
     assert!(stdout.contains("ffmpeg H.264 encoders:"));
     assert!(stdout.contains("Selected video encoder:"));
     assert!(stdout.contains("Font 'Helvetica'"));

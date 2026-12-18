@@ -1,13 +1,39 @@
 # clipotle
 
+[![Release](https://img.shields.io/github/v/release/claudioc/clipotle)](https://github.com/claudioc/clipotle/releases)
+[![License: MIT](https://img.shields.io/github/license/claudioc/clipotle)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-blue)
+![Language](https://img.shields.io/github/languages/top/claudioc/clipotle)
+[![CI](https://github.com/claudioc/clipotle/actions/workflows/ci.yml/badge.svg)](https://github.com/claudioc/clipotle/actions/workflows/ci.yml)
+
 Declarative CLI video assembler powered by FFmpeg.
 
 `clipotle` turns directories of photos and short video clips into reproducible MP4 montages driven by a versionable `clipotle.yaml` manifest.
 
+## Platform Compatibility
+
+- **macOS:** primary tested platform (Apple Silicon and Intel), supporting both `h264_videotoolbox` hardware encoding and `libx264`.
+- **Linux:** supported via `libx264` (`encoder: auto` automatically selects `libx264`); requires FFmpeg 5.0+ (7.0+ recommended for HEIC/HEIF photos) and `fontconfig`.
+- **Windows:** experimental and currently untested. The codebase avoids platform-specific dependencies, though Windows users may need to set an explicit font (such as `Arial` or a `.ttf` path instead of the default `Helvetica`), and FFmpeg path quoting edge cases have not yet been verified on Windows.
+
 ## Prerequisites
 
-- Rust toolchain (`rustc` / `cargo`)
-- `ffmpeg` and `ffprobe` installed and available in `PATH` (optional for basic photo-only `init`, required for video metadata extraction and future `render` support)
+- Rust toolchain (`rustc` / `cargo`) to build from source.
+- `ffmpeg` and `ffprobe` (**5.0+** minimum, **6.0+** or **7.x** recommended; **7.0+** is required for reliable native decoding of iPhone `.heic` / `.heif` photos).
+- Required FFmpeg compiled-in features: `drawtext` (`libfreetype` + `libfontconfig`), an H.264 encoder (`libx264` and/or `h264_videotoolbox` on macOS), and standard filters (`xfade`, `acrossfade`, `zoompan`, `gblur`, `sidechaincompress`, `apad`).
+- Optional: `fontconfig` (`fc-match`) so `clipotle doctor` can verify font family names before rendering.
+
+If you already have `ffmpeg` installed, run `clipotle doctor` first (even before creating a `clipotle.yaml`) to see right away whether your existing setup has the required version, `drawtext` / `xfade` filters, and H.264 encoders before touching or reinstalling FFmpeg:
+
+```bash
+cargo run doctor
+```
+
+Install FFmpeg if `doctor` reports missing tools or features:
+
+- **macOS (Homebrew):** `brew install ffmpeg` (ships FFmpeg 7+ with `libx264`, `h264_videotoolbox`, `drawtext`, `fontconfig`, and HEIC support)
+- **Linux (Debian/Ubuntu):** `sudo apt install ffmpeg fontconfig` (older LTS releases ship FFmpeg 4.x and need a newer package or static build)
+- **Windows:** `winget install Gyan.FFmpeg` (full build with `libx264` and `drawtext`)
 
 ## Build
 
@@ -64,7 +90,7 @@ cargo run doctor path/to/proj.yaml
 cargo run doctor --json          # structured JSON output for scripts / AI agents
 ```
 
-`doctor` verifies `ffmpeg` and `ffprobe` versions (including `drawtext` filter support and available H.264 encoders such as `libx264` / `h264_videotoolbox`), checks that the YAML manifest exists and passes schema validation, verifies that `project.source_dir`, all non-skipped clip files (and any configured `project.soundtrack.track`) are readable, probes soundtrack duration to report whether it will trim, loop with crossfade, or play once with fade-out (and validates `start_at < track_duration`), warns about any untracked orphan media files in `project.source_dir`, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
+`doctor` verifies `ffmpeg` and `ffprobe` versions (including FFmpeg 5.0+ / HEIC 7.0+ warnings, `drawtext` and `xfade` filter support, and available H.264 encoders such as `libx264` / `h264_videotoolbox`), checks that the YAML manifest exists and passes schema validation, verifies that `project.source_dir`, all non-skipped clip files (and any configured `project.soundtrack.track`) are readable, probes soundtrack duration to report whether it will trim, loop with crossfade, or play once with fade-out (and validates `start_at < track_duration`), warns about any untracked orphan media files in `project.source_dir`, checks configured fonts (via file path or Fontconfig `fc-match`), verifies that the output directory is writable, and reports the number of clips to process.
 
 Render a video (or a fast placeholder preview) from a manifest:
 

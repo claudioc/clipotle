@@ -109,12 +109,14 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
     // 1. Check external tools first so environment diagnostics always run even without a manifest.
     let mut ffmpeg_ok = false;
     let mut ffprobe_ok = false;
+    let mut ffmpeg_major: Option<u32> = None;
     for tool in ["ffmpeg", "ffprobe"] {
         match check_tool_version(tool) {
             Ok(version) => {
                 rep.ok(tool, format!("{tool}: {version}"));
                 if tool == "ffmpeg" {
                     ffmpeg_ok = true;
+                    ffmpeg_major = parse_ffmpeg_major_version(&version);
                 } else if tool == "ffprobe" {
                     ffprobe_ok = true;
                 }
@@ -123,11 +125,26 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
         }
     }
 
+    if let Some(major) = ffmpeg_major
+        && major < 5
+    {
+        rep.warn(
+            "ffmpeg_version",
+            format!(
+                "FFmpeg {major}.x detected; FFmpeg 5.0+ is required (6.0+/7.x recommended) for xfade transitions and soundtrack mixing."
+            ),
+        );
+    }
+
     let mut available_encoders: Vec<String> = Vec::new();
     if ffmpeg_ok {
         match check_ffmpeg_filter("drawtext") {
             Ok(()) => rep.ok("ffmpeg_drawtext", "ffmpeg filter 'drawtext' is available."),
             Err(err) => rep.fail("ffmpeg_drawtext", err.to_string()),
+        }
+        match check_ffmpeg_filter("xfade") {
+            Ok(()) => rep.ok("ffmpeg_xfade", "ffmpeg filter 'xfade' is available."),
+            Err(err) => rep.fail("ffmpeg_xfade", err.to_string()),
         }
         match detect_h264_encoders() {
             Ok(encs) => {
@@ -220,6 +237,18 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
             manifest.version
         ),
     );
+
+    if let Some(major) = ffmpeg_major
+        && major < 7
+        && manifest_uses_heic(&manifest)
+    {
+        rep.warn(
+            "ffmpeg_heic",
+            format!(
+                "Manifest contains HEIC/HEIF photo(s), which require FFmpeg 7.0+ for reliable native decoding (detected FFmpeg {major}.x)."
+            ),
+        );
+    }
 
     if manifest.project.encoding.encoder == VideoEncoder::Videotoolbox
         && !available_encoders.iter().any(|e| e == "h264_videotoolbox")
@@ -667,7 +696,7 @@ fn detect_h264_encoders() -> Result<Vec<String>> {
     Ok(found)
 }
 
-/// Verifies that the given filter name (e.g. `drawtext`) is compiled into `ffmpeg`.
+/// Verifies that the given filter name (e.g. `drawtext`, `xfade`) is compiled into `ffmpeg`.
 fn check_ffmpeg_filter(filter_name: &str) -> Result<()> {
     let output = Command::new("ffmpeg")
         .args(["-hide_banner", "-filters"])
@@ -687,9 +716,13 @@ fn check_ffmpeg_filter(filter_name: &str) -> Result<()> {
 
     if found {
         Ok(())
+    } else if filter_name == "drawtext" {
+        bail!(
+            "ffmpeg is missing the 'drawtext' filter (requires libfreetype/libfontconfig; install a full build such as 'brew install ffmpeg')"
+        );
     } else {
         bail!(
-            "ffmpeg is missing the '{filter_name}' filter (requires libfreetype/libfontconfig)"
+            "ffmpeg is missing the '{filter_name}' filter (upgrade to FFmpeg 5.0+)"
         );
     }
 }
@@ -699,7 +732,11 @@ fn check_tool_version(tool: &str) -> Result<String> {
     let output = Command::new(tool)
         .arg("-version")
         .output()
-        .with_context(|| format!("required tool '{tool}' not found in PATH"))?;
+        .with_context(|| {
+            format!(
+                "required tool '{tool}' not found in PATH (install FFmpeg 5.0+, e.g. 'brew install ffmpeg' on macOS, 'sudo apt install ffmpeg fontconfig' on Debian/Ubuntu, or 'winget install Gyan.FFmpeg' on Windows)"
+            )
+        })?;
 
     if !output.status.success() {
         bail!("'{tool} -version' exited with status {}", output.status);
@@ -713,4 +750,60 @@ fn check_tool_version(tool: &str) -> Result<String> {
         .filter(|l| !l.is_empty())
         .unwrap_or("unknown version");
     Ok(first_line.to_string())
+}
+
+/// Parses the FFmpeg major release number from a `-version` line (e.g. `7.1`, `n7.0.2`,
+/// `6.1.1-3ubuntu5`), returning `None` for git snapshot versions such as `N-115234-g...`.
+fn parse_ffmpeg_major_version(version_line: &str) -> Option<u32> {
+    let after_prefix = version_line.strip_prefix("ffmpeg version ")?;
+    let token = after_prefix.split_whitespace().next()?;
+    let ver = token.strip_prefix('n').unwrap_or(token);
+    let major_str = ver.split('.').next()?;
+    if major_str.is_empty() || !major_str.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    major_str.parse::<u32>().ok()
+}
+
+/// Returns `true` if any active (non-skipped) clip has a `.heic` or `.heif` extension.
+fn manifest_uses_heic(manifest: &Manifest) -> bool {
+    manifest.clips.iter().any(|clip| {
+        !clip.is_skipped()
+            && Path::new(&clip.file)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| {
+                    let lower = ext.to_ascii_lowercase();
+                    lower == "heic" || lower == "heif"
+                })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_standard_and_prefixed_ffmpeg_major_versions() {
+        assert_eq!(
+            parse_ffmpeg_major_version("ffmpeg version 7.1 Copyright (c) 2000-2024"),
+            Some(7)
+        );
+        assert_eq!(
+            parse_ffmpeg_major_version("ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2024"),
+            Some(6)
+        );
+        assert_eq!(
+            parse_ffmpeg_major_version("ffmpeg version n7.0.2-15-g1234abcd Copyright"),
+            Some(7)
+        );
+        assert_eq!(
+            parse_ffmpeg_major_version("ffmpeg version 4.4.2-0ubuntu0.22.04.1"),
+            Some(4)
+        );
+        assert_eq!(
+            parse_ffmpeg_major_version("ffmpeg version N-115234-gabcdef Copyright"),
+            None
+        );
+    }
 }

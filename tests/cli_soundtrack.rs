@@ -53,7 +53,7 @@ fn render_soundtrack_loop_fade_out_trim_and_solo_windows() {
 
     // Generate 3 short 1.5s video clips (1 and 3 silent/muted, 2 has audible 880 Hz tone for `solo`).
     for (idx, freq) in [(1, 220), (2, 880), (3, 220)] {
-        let video_src = format!("color=c=0x224466:s=320x180:r=24:d=1.5");
+        let video_src = "color=c=0x224466:s=320x180:r=24:d=1.5";
         let audio_src = format!("sine=frequency={freq}:duration=1.5");
         let out = media_dir.join(format!("clip_{idx}.mp4"));
         let status = Command::new("ffmpeg")
@@ -62,7 +62,7 @@ fn render_soundtrack_loop_fade_out_trim_and_solo_windows() {
                 "-f",
                 "lavfi",
                 "-i",
-                &video_src,
+                video_src,
                 "-f",
                 "lavfi",
                 "-i",
