@@ -31,7 +31,7 @@ cargo run doctor
 
 Install FFmpeg if `doctor` reports missing tools or features:
 
-- **macOS (Homebrew):** `brew install ffmpeg` (ships FFmpeg 7+ with `libx264`, `h264_videotoolbox`, `drawtext`, `fontconfig`, and HEIC support)
+- **macOS (Homebrew):** `brew install ffmpeg-full` and add `$(brew --prefix ffmpeg-full)/bin` to `PATH` (Homebrew's core `ffmpeg` formula omits `drawtext`, whereas the keg-only `ffmpeg-full` includes `libx264`, `h264_videotoolbox`, `drawtext`, `fontconfig`, and HEIC support)
 - **Linux (Debian/Ubuntu):** `sudo apt install ffmpeg fontconfig` (older LTS releases ship FFmpeg 4.x and need a newer package or static build)
 - **Windows:** `winget install Gyan.FFmpeg` (full build with `libx264` and `drawtext`)
 

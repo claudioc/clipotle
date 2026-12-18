@@ -214,7 +214,7 @@ fn doctor_succeeds_on_valid_project_when_ffmpeg_installed() {
     assert!(stdout.contains("xfade"));
     assert!(stdout.contains("ffmpeg H.264 encoders:"));
     assert!(stdout.contains("Selected video encoder:"));
-    assert!(stdout.contains("Font 'Helvetica'"));
+    assert!(stdout.contains(&format!("Font '{}'", clipotle::manifest::default_text_font())));
     assert!(stdout.contains("All checks passed, ready to proceed!"));
 }
 
@@ -246,10 +246,13 @@ fn doctor_fails_when_configured_font_is_missing() {
         .unwrap();
     assert!(init.status.success());
 
-    // Replace default Helvetica with a non-existent font family.
+    // Replace the default OS font with a non-existent font family.
     let updated = fs::read_to_string(&manifest_path)
         .unwrap()
-        .replace("font: Helvetica", "font: DefinitelyNotARealFontXYZ123");
+        .replace(
+            &format!("font: {}", clipotle::manifest::default_text_font()),
+            "font: DefinitelyNotARealFontXYZ123",
+        );
     fs::write(&manifest_path, updated).unwrap();
 
     let output = clipotle_cmd()

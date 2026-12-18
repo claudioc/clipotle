@@ -456,7 +456,7 @@ impl Manifest {
                     enabled: true,
                     template: "{_date_taken}\n{_caption}".to_string(),
                     position: TextPosition::SE,
-                    font: "Helvetica".to_string(),
+                    font: default_text_font(),
                     font_size: 36,
                     color: "#FFFFFF".to_string(),
                     margin: 40,
@@ -603,8 +603,20 @@ fn default_true() -> bool {
     true
 }
 
-fn default_text_font() -> String {
-    "Helvetica".to_string()
+/// Returns a platform-native default sans-serif font family available out of the box.
+pub fn default_text_font() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        "Helvetica".to_string()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "Arial".to_string()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        "Liberation Sans".to_string()
+    }
 }
 
 fn default_text_font_size() -> u32 {

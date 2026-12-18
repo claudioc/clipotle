@@ -718,7 +718,7 @@ fn check_ffmpeg_filter(filter_name: &str) -> Result<()> {
         Ok(())
     } else if filter_name == "drawtext" {
         bail!(
-            "ffmpeg is missing the 'drawtext' filter (requires libfreetype/libfontconfig; install a full build such as 'brew install ffmpeg')"
+            "ffmpeg is missing the 'drawtext' filter (requires libfreetype/libfontconfig; on macOS, Homebrew's core 'ffmpeg' omits drawtext, so run 'brew install ffmpeg-full' and add '$(brew --prefix ffmpeg-full)/bin' to PATH)"
         );
     } else {
         bail!(
@@ -734,7 +734,7 @@ fn check_tool_version(tool: &str) -> Result<String> {
         .output()
         .with_context(|| {
             format!(
-                "required tool '{tool}' not found in PATH (install FFmpeg 5.0+, e.g. 'brew install ffmpeg' on macOS, 'sudo apt install ffmpeg fontconfig' on Debian/Ubuntu, or 'winget install Gyan.FFmpeg' on Windows)"
+                "required tool '{tool}' not found in PATH (install FFmpeg 5.0+, e.g. 'brew install ffmpeg-full' on macOS and add its bin dir to PATH, 'sudo apt install ffmpeg fontconfig' on Debian/Ubuntu, or 'winget install Gyan.FFmpeg' on Windows)"
             )
         })?;
 
