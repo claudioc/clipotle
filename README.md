@@ -1,7 +1,6 @@
 # clipotle
 
 [![Release](https://img.shields.io/github/v/release/claudioc/clipotle)](https://github.com/claudioc/clipotle/releases)
-[![License: MIT](https://img.shields.io/github/license/claudioc/clipotle)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-blue)
 ![Language](https://img.shields.io/github/languages/top/claudioc/clipotle)
 [![CI](https://github.com/claudioc/clipotle/actions/workflows/ci.yml/badge.svg)](https://github.com/claudioc/clipotle/actions/workflows/ci.yml)
@@ -13,6 +12,7 @@ Declarative CLI video assembler powered by [FFmpeg](https://ffmpeg.org/).
 ## Table of Contents
 
 - [Platform Compatibility](#platform-compatibility)
+- [Motivation](#motivation)
 - [Prerequisites](#prerequisites)
 - [Build](#build)
 - [Quick Start](#quick-start)
@@ -34,6 +34,15 @@ Declarative CLI video assembler powered by [FFmpeg](https://ffmpeg.org/).
 - **macOS:** primary tested platform (Apple Silicon), supporting both `h264_videotoolbox` hardware encoding and `libx264`.
 - **Linux:** supported via `libx264` (`encoder: auto` automatically selects `libx264`); requires [FFmpeg](https://ffmpeg.org/) 5.0+ (7.0+ recommended for [HEIC/HEIF](#prerequisites) photos) and `fontconfig`.
 - **Windows:** experimental and currently untested. The codebase avoids platform-specific dependencies, though Windows users may need to set an explicit font (such as `Arial` or a `.ttf` path instead of the default `Helvetica`), and FFmpeg path quoting edge cases have not yet been verified on Windows.
+
+## Motivation
+
+Most personal video montages fall into two repetitive patterns:
+
+1. **Photo series:** turning a folder of dozens or hundreds of photos (for example, one photo a day over a year) into a video with subtle Ken Burns motion, dates, and captions extracted from EXIF metadata.
+2. **Short video clips:** stitching together many short clips from a trip with consistent framing, transitions, a background soundtrack, and the occasional clip where you want to keep (or `solo`) the original audio.
+
+Doing this by hand in a GUI timeline editor is tedious and hard to reproduce when you later tweak a caption, swap a song, or add new photos. `clipotle` lets you describe the whole montage in a single, versionable `clipotle.yaml` file (or let an AI agent build it with you via [skills/clipotle/SKILL.md](skills/clipotle/SKILL.md)), preview timing in seconds, and re-render cleanly with segment caching.
 
 ## Prerequisites
 
