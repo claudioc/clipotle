@@ -2,6 +2,12 @@
 
 All notable changes to `clipotle` are documented in this file.
 
+## 1.2.1 - 2026-12-19
+
+### Fixes & UX
+- **Friendlier missing-manifest check (`clipotle doctor`)**: Reports a `[WARN]` prompting users to run `clipotle init <input_dir>` instead of a `[FAIL]` when no configuration file exists yet, so new users can verify FFmpeg cleanly right after installing.
+- **Documentation (`README.md`)**: Reorganized `Install` immediately after `Platform Compatibility` with all three methods ordered from easiest to most hands-on, added a warning about Homebrew `ffmpeg-full`'s heavy dependency tree, and moved `Prerequisites` before `Using with AI Agents`.
+
 ## 1.2.0 - 2026-12-19
 
 ### Distribution & CI

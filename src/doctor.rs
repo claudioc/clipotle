@@ -170,10 +170,10 @@ pub fn run_doctor(args: &DoctorArgs) -> bool {
 
     // 2. Check manifest existence and readability.
     if !args.manifest.exists() {
-        rep.fail(
+        rep.warn(
             "manifest",
             format!(
-                "Configuration file '{}' is missing and cannot be validated.",
+                "No configuration file found at '{}'. Run `clipotle init <input_dir>` to create one.",
                 args.manifest.display()
             ),
         );

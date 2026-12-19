@@ -194,3 +194,112 @@ jobs:
             "${ARCHIVE_NAME}.tar.gz" \
             "${ARCHIVE_NAME}.tar.gz.sha256" \
             --clobber
+
+  update-homebrew-tap:
+    name: Update Homebrew Tap Formula
+    needs: [tag-release, release-binaries]
+    if: needs.tag-release.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check HOMEBREW_TAP_TOKEN secret
+        id: check_token
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "${TAP_TOKEN}" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN secret is not set; skipping Homebrew tap update."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout claudioc/homebrew-tap
+        if: steps.check_token.outputs.configured == 'true'
+        uses: actions/checkout@v6
+        with:
+          repository: claudioc/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Download release checksums and update Formula/clipotle.rb
+        if: steps.check_token.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.tag-release.outputs.version }}
+          TAG: ${{ needs.tag-release.outputs.tag }}
+        run: |
+          mkdir -p checksums
+          gh release download "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --pattern "*.sha256" \
+            --dir checksums
+
+          MAC_SHA=$(awk '{print $1}' "checksums/clipotle-${VERSION}-aarch64-apple-darwin.tar.gz.sha256")
+          LINUX_SHA=$(awk '{print $1}' "checksums/clipotle-${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256")
+
+          if [ -z "${MAC_SHA}" ] || [ -z "${LINUX_SHA}" ]; then
+            echo "Failed to read SHA256 checksums for release ${TAG}" >&2
+            exit 1
+          fi
+
+          cat > homebrew-tap/Formula/clipotle.rb <<EOF
+          # Homebrew formula for clipotle (https://github.com/claudioc/clipotle).
+          # Installs precompiled release binaries and wraps macOS builds with ffmpeg-full on PATH.
+          class Clipotle < Formula
+            desc "Declarative CLI video assembler powered by FFmpeg"
+            homepage "https://github.com/claudioc/clipotle"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/claudioc/clipotle/releases/download/v#{version}/clipotle-#{version}-aarch64-apple-darwin.tar.gz"
+                sha256 "${MAC_SHA}"
+              end
+
+              depends_on "ffmpeg-full"
+            end
+
+            on_linux do
+              on_intel do
+                url "https://github.com/claudioc/clipotle/releases/download/v#{version}/clipotle-#{version}-x86_64-unknown-linux-gnu.tar.gz"
+                sha256 "${LINUX_SHA}"
+              end
+
+              depends_on "ffmpeg"
+              depends_on "fontconfig"
+            end
+
+            def install
+              if OS.mac?
+                libexec.install "clipotle"
+                (bin/"clipotle").write_env_script libexec/"clipotle", PATH: "#{Formula["ffmpeg-full"].opt_bin}:\$PATH"
+              else
+                bin.install "clipotle"
+              end
+            end
+
+            test do
+              assert_match "clipotle #{version}", shell_output("#{bin}/clipotle --version")
+            end
+          end
+          EOF
+
+      - name: Commit and push updated formula
+        if: steps.check_token.outputs.configured == 'true'
+        working-directory: homebrew-tap
+        env:
+          VERSION: ${{ needs.tag-release.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet Formula/clipotle.rb; then
+            echo "Formula/clipotle.rb already up to date; skipping commit."
+            exit 0
+          fi
+          git add Formula/clipotle.rb
+          git commit -m "clipotle ${VERSION}"
+          git push origin main

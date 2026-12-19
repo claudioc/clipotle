@@ -31,16 +31,22 @@ fn doctor_reports_tools_and_diagnostic_when_manifest_is_missing() {
         .output()
         .unwrap();
 
-    assert!(!output.status.success());
+    if has_ffmpeg_and_ffprobe() {
+        assert!(
+            output.status.success(),
+            "expected success when tools exist and only manifest is missing"
+        );
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     // Must not emit an unhandled `Error:` crash on stderr.
     assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
-    // Tool checks must run before reporting the missing manifest.
+    // Tool checks must run before reporting the missing manifest as a warning.
     assert!(stdout.contains("ffmpeg:"));
     assert!(stdout.contains("ffprobe:"));
-    assert!(stdout.contains("is missing and cannot be validated"));
+    assert!(stdout.contains("[WARN]"));
+    assert!(stdout.contains("clipotle init"));
 }
 
 #[test]
@@ -275,11 +281,13 @@ fn doctor_json_emits_structured_report() {
         .output()
         .unwrap();
 
-    assert!(!output.status.success());
     let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(parsed["ok"], serde_json::Value::Bool(false));
+    if has_ffmpeg_and_ffprobe() {
+        assert!(output.status.success());
+        assert_eq!(parsed["ok"], serde_json::Value::Bool(true));
+    }
     let checks = parsed["checks"].as_array().unwrap();
-    assert!(checks.iter().any(|c| c["name"] == "manifest" && c["status"] == "fail"));
+    assert!(checks.iter().any(|c| c["name"] == "manifest" && c["status"] == "warn"));
 }
 
 #[test]
