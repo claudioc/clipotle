@@ -58,3 +58,10 @@
 - [x] Update `clipotle doctor` to probe soundtrack duration with `ffprobe`, report video vs. audio duration and alignment strategy, and validate `start_at < track_duration`
 - [x] Add unit and integration tests for soundtrack validation, `doctor` audio diagnostics, `on_short` (`loop` and `fade-out`), and `solo` clip windows
 - [x] Update `README.md`, `skills/clipotle/SKILL.md`, `docs/adr/0002-manifest-schema.md`, mark ADR-0004 as `Accepted`, bump `Cargo.toml` version to `0.4.0`, and verify all tests/release build
+
+## Milestone 7: End-User Distribution (ADR-0005)
+
+- [x] Write `docs/adr/0005-distribution-strategy.md`
+- [x] Extend `.github/workflows/ci.yml` to build and upload Linux (`x86_64-unknown-linux-gnu`) and macOS (`aarch64-apple-darwin`) release archives with SHA256 checksums on new GitHub Releases
+- [x] Document prebuilt binary installation in `README.md`
+- [ ] Phase 2: Create `claudioc/homebrew-tap` formula pointing at GitHub Release archives and declaring `ffmpeg-full` on macOS

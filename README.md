@@ -14,7 +14,8 @@ Declarative CLI video assembler powered by [FFmpeg](https://ffmpeg.org/).
 - [Platform Compatibility](#platform-compatibility)
 - [Motivation](#motivation)
 - [Prerequisites](#prerequisites)
-- [Build](#build)
+- [Install](#install)
+- [Build from Source](#build-from-source)
 - [Quick Start](#quick-start)
 - [Commands](#commands)
   - [`init`](#init)
@@ -46,10 +47,10 @@ Doing this by hand in a GUI timeline editor is tedious and hard to reproduce whe
 
 ## Prerequisites
 
-- Rust toolchain (`rustc` / `cargo`) to build from source.
 - [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`): **5.0+** minimum, **6.0+** or **7.x** recommended. **7.0+** is required for reliable native decoding of [HEIC/HEIF](https://en.wikipedia.org/wiki/High_Efficiency_Image_File_Format) photos (the High Efficiency Image Format used by default on modern iPhones for `.heic` / `.heif` captures).
 - Required FFmpeg compiled-in features: `drawtext` (`libfreetype` + `libfontconfig`), an H.264 encoder (`libx264` and/or `h264_videotoolbox` on macOS), and standard filters (`xfade`, `acrossfade`, `zoompan`, `gblur`, `sidechaincompress`, `apad`).
 - Optional: `fontconfig` (`fc-match`) so `clipotle doctor` can verify font family names before rendering.
+- Rust toolchain (`rustc` / `cargo`): only required if you build from source instead of downloading a prebuilt binary.
 
 If you already have `ffmpeg` installed, run `clipotle doctor` first (even before creating a `clipotle.yaml`) to see right away whether your existing setup has the required version, `drawtext` / `xfade` filters, and H.264 encoders before touching or reinstalling FFmpeg:
 
@@ -63,7 +64,29 @@ Install FFmpeg if `doctor` reports missing tools or features:
 - **Linux (Debian/Ubuntu):** `sudo apt install ffmpeg fontconfig` (older LTS releases ship FFmpeg 4.x and need a newer package or static build)
 - **Windows:** `winget install Gyan.FFmpeg` (full build with `libx264` and `drawtext`)
 
-## Build
+## Install
+
+Download a precompiled binary archive (with SHA256 checksum) from [GitHub Releases](https://github.com/claudioc/clipotle/releases):
+
+- **macOS (Apple Silicon):** `clipotle-<version>-aarch64-apple-darwin.tar.gz`
+- **Linux (x86_64):** `clipotle-<version>-x86_64-unknown-linux-gnu.tar.gz`
+
+Extract the archive and move `clipotle` somewhere on your `PATH` (for example `/usr/local/bin`):
+
+```bash
+tar -xzf clipotle-<version>-<target>.tar.gz
+sudo mv clipotle-<version>-<target>/clipotle /usr/local/bin/
+```
+
+On macOS, if the archive was downloaded through a browser and Gatekeeper blocks the binary, clear its quarantine attribute:
+
+```bash
+xattr -d com.apple.quarantine /usr/local/bin/clipotle
+```
+
+Verify your download against the matching `.sha256` file with `shasum -a 256 -c` (macOS) or `sha256sum -c` (Linux), then run `clipotle doctor` to check FFmpeg and font availability.
+
+## Build from Source
 
 ```bash
 cargo build --release
@@ -217,6 +240,7 @@ cargo test
 - [ADR-0002: Project Manifest Schema (`clipotle.yaml`)](docs/adr/0002-manifest-schema.md)
 - [ADR-0003: Manifest Update Command (`update`)](docs/adr/0003-manifest-update-command.md)
 - [ADR-0004: Audio Strategy and Soundtrack Alignment](docs/adr/0004-audio-strategy.md)
+- [ADR-0005: Distribution Strategy for End Users](docs/adr/0005-distribution-strategy.md)
 
 ## Contributing
 

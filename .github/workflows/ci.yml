@@ -1,6 +1,7 @@
 # clipotle Continuous Integration workflow: runs clippy, tests, and release build on Linux
-# (and on macOS when triggered manually via workflow_dispatch), and automatically tags
-# and creates a GitHub Release when package.version advances on main.
+# (and on macOS when triggered manually via workflow_dispatch), automatically tags
+# and creates a GitHub Release when package.version advances on main, and uploads
+# precompiled Linux and macOS release archives with SHA256 checksums.
 name: CI
 
 on:
@@ -82,12 +83,17 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      created: ${{ steps.release.outputs.created }}
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
       - name: Tag and create GitHub Release if new version
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -100,6 +106,7 @@ jobs:
 
           if [ -n "$(git ls-remote --tags origin "refs/tags/${TAG}" "refs/tags/${VERSION}")" ]; then
             echo "Tag ${TAG} already exists; skipping."
+            echo "created=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -124,3 +131,66 @@ jobs:
           gh release create "${TAG}" \
             --title "clipotle ${VERSION}" \
             --notes-file /tmp/release_notes.md
+
+          echo "created=true" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+  release-binaries:
+    name: Build & Upload Release (${{ matrix.target }})
+    needs: tag-release
+    if: needs.tag-release.outputs.created == 'true'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            sha_cmd: sha256sum
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            sha_cmd: shasum -a 256
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.tag-release.outputs.tag }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Package archive and checksum
+        env:
+          VERSION: ${{ needs.tag-release.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          SHA_CMD: ${{ matrix.sha_cmd }}
+        run: |
+          ARCHIVE_NAME="clipotle-${VERSION}-${TARGET}"
+          mkdir -p "dist/${ARCHIVE_NAME}"
+          cp target/release/clipotle "dist/${ARCHIVE_NAME}/clipotle"
+          cp README.md LICENSE "dist/${ARCHIVE_NAME}/"
+          tar -C dist -czf "${ARCHIVE_NAME}.tar.gz" "${ARCHIVE_NAME}"
+          ${SHA_CMD} "${ARCHIVE_NAME}.tar.gz" > "${ARCHIVE_NAME}.tar.gz.sha256"
+
+      - name: Upload archive and checksum to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.tag-release.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          TAG: ${{ needs.tag-release.outputs.tag }}
+        run: |
+          ARCHIVE_NAME="clipotle-${VERSION}-${TARGET}"
+          gh release upload "${TAG}" \
+            "${ARCHIVE_NAME}.tar.gz" \
+            "${ARCHIVE_NAME}.tar.gz.sha256" \
+            --clobber

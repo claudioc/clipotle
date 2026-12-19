@@ -2,6 +2,12 @@
 
 All notable changes to `clipotle` are documented in this file.
 
+## 1.2.0 - 2026-12-19
+
+### Distribution & CI
+- **Precompiled release binaries (`.github/workflows/ci.yml`)**: Automated GitHub Release creation now builds and uploads Linux (`x86_64-unknown-linux-gnu`) and macOS Apple Silicon (`aarch64-apple-darwin`) `.tar.gz` archives alongside `.sha256` checksum files.
+- **Distribution ADR (`docs/adr/0005-distribution-strategy.md`)**: Documented the phased distribution plan (GitHub Release binaries, planned Homebrew tap with `ffmpeg-full`, and optional future channels).
+
 ## 1.1.0 - 2026-12-18
 
 ### Features
