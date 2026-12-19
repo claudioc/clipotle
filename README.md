@@ -12,10 +12,8 @@ Declarative CLI video assembler powered by [FFmpeg](https://ffmpeg.org/).
 ## Table of Contents
 
 - [Platform Compatibility](#platform-compatibility)
-- [Motivation](#motivation)
-- [Prerequisites](#prerequisites)
 - [Install](#install)
-- [Build from Source](#build-from-source)
+- [Motivation](#motivation)
 - [Quick Start](#quick-start)
 - [Commands](#commands)
   - [`init`](#init)
@@ -24,6 +22,7 @@ Declarative CLI video assembler powered by [FFmpeg](https://ffmpeg.org/).
   - [`render`](#render)
   - [`schema`](#schema)
 - [Performance](#performance)
+- [Prerequisites](#prerequisites)
 - [Using with AI Agents](#using-with-ai-agents)
 - [Running Tests](#running-tests)
 - [Architecture & Design Docs](#architecture--design-docs)
@@ -36,35 +35,37 @@ Declarative CLI video assembler powered by [FFmpeg](https://ffmpeg.org/).
 - **Linux:** supported via `libx264` (`encoder: auto` automatically selects `libx264`); requires [FFmpeg](https://ffmpeg.org/) 5.0+ (7.0+ recommended for [HEIC/HEIF](#prerequisites) photos) and `fontconfig`.
 - **Windows:** experimental and currently untested. The codebase avoids platform-specific dependencies, though Windows users may need to set an explicit font (such as `Arial` or a `.ttf` path instead of the default `Helvetica`), and FFmpeg path quoting edge cases have not yet been verified on Windows.
 
-## Motivation
+## Install
 
-Most personal video montages fall into two repetitive patterns:
+Choose one of the three installation options below (ordered from easiest to most hands-on):
 
-1. **Photo series:** turning a folder of dozens or hundreds of photos (for example, one photo a day over a year) into a video with subtle Ken Burns motion, dates, and captions extracted from EXIF metadata.
-2. **Short video clips:** stitching together many short clips from a trip with consistent framing, transitions, a background soundtrack, and the occasional clip where you want to keep (or `solo`) the original audio.
+| Method | Best for | Requirements | Tradeoff |
+| :--- | :--- | :--- | :--- |
+| **1. Homebrew** | macOS users who want a single command | Homebrew | Works out of the box, but pulls in a large `ffmpeg-full` dependency tree on macOS |
+| **2. Precompiled Binary** | Users who want a lightweight install | FFmpeg installed separately | Small ~1 MB download; you manage FFmpeg yourself |
+| **3. Build from Source** | Contributors and Rust users | Rust toolchain + FFmpeg | Most flexible, but requires compiling |
 
-Doing this by hand in a GUI timeline editor is tedious and hard to reproduce when you later tweak a caption, swap a song, or add new photos. `clipotle` lets you describe the whole montage in a single, versionable `clipotle.yaml` file (or let an AI agent build it with you via [skills/clipotle/SKILL.md](skills/clipotle/SKILL.md)), preview timing in seconds, and re-render cleanly with segment caching.
-
-## Prerequisites
-
-- [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`): **5.0+** minimum, **6.0+** or **7.x** recommended. **7.0+** is required for reliable native decoding of [HEIC/HEIF](https://en.wikipedia.org/wiki/High_Efficiency_Image_File_Format) photos (the High Efficiency Image Format used by default on modern iPhones for `.heic` / `.heif` captures).
-- Required FFmpeg compiled-in features: `drawtext` (`libfreetype` + `libfontconfig`), an H.264 encoder (`libx264` and/or `h264_videotoolbox` on macOS), and standard filters (`xfade`, `acrossfade`, `zoompan`, `gblur`, `sidechaincompress`, `apad`).
-- Optional: `fontconfig` (`fc-match`) so `clipotle doctor` can verify font family names before rendering.
-- Rust toolchain (`rustc` / `cargo`): only required if you build from source instead of downloading a prebuilt binary.
-
-If you already have `ffmpeg` installed, run `clipotle doctor` first (even before creating a `clipotle.yaml`) to see right away whether your existing setup has the required version, `drawtext` / `xfade` filters, and H.264 encoders before touching or reinstalling FFmpeg:
+### 1. Homebrew (easiest, works out of the box)
 
 ```bash
-cargo run doctor
+brew install claudioc/tap/clipotle
 ```
 
-Install FFmpeg if `doctor` reports missing tools or features:
+On macOS (Apple Silicon), Homebrew installs `ffmpeg-full` as a dependency and configures `clipotle` to use it automatically (no manual `PATH` edit required). On Linux (x86_64), it installs `ffmpeg` and `fontconfig`.
 
-- **macOS ([Homebrew](https://brew.sh/)):** `brew install ffmpeg-full` and add `$(brew --prefix ffmpeg-full)/bin` to `PATH` (Homebrew's core `ffmpeg` formula omits `drawtext`, whereas the keg-only `ffmpeg-full` includes `libx264`, `h264_videotoolbox`, `drawtext`, `fontconfig`, and HEIC support)
-- **Linux (Debian/Ubuntu):** `sudo apt install ffmpeg fontconfig` (older LTS releases ship FFmpeg 4.x and need a newer package or static build)
-- **Windows:** `winget install Gyan.FFmpeg` (full build with `libx264` and `drawtext`)
+> [!WARNING]
+> Recent versions of Homebrew's `ffmpeg-full` are heavy and pull in a large set of upstream dependencies that `clipotle` does not control or use directly (for example `llama.cpp`, `whisper.cpp`, `ggml`, and Vulkan libraries). If you want a leaner installation, use option 2 (precompiled binary) and manage your own FFmpeg build.
 
-## Install
+To upgrade later:
+
+```bash
+brew update
+brew upgrade clipotle
+```
+
+### 2. Precompiled Binary (lightweight, bring your own FFmpeg)
+
+Requires FFmpeg installed separately; see [Prerequisites](#prerequisites) for version and feature requirements.
 
 Download a precompiled binary archive (with SHA256 checksum) from [GitHub Releases](https://github.com/claudioc/clipotle/releases):
 
@@ -86,13 +87,24 @@ xattr -d com.apple.quarantine /usr/local/bin/clipotle
 
 Verify your download against the matching `.sha256` file with `shasum -a 256 -c` (macOS) or `sha256sum -c` (Linux), then run `clipotle doctor` to check FFmpeg and font availability.
 
-## Build from Source
+### 3. Build from Source (requires Rust and FFmpeg)
+
+Requires a Rust toolchain and FFmpeg; see [Prerequisites](#prerequisites) for details.
 
 ```bash
 cargo build --release
 ```
 
 The compiled binary is placed at `./target/release/clipotle`.
+
+## Motivation
+
+Most personal video montages fall into two repetitive patterns:
+
+1. **Photo series:** turning a folder of dozens or hundreds of photos (for example, one photo a day over a year) into a video with subtle Ken Burns motion, dates, and captions extracted from EXIF metadata.
+2. **Short video clips:** stitching together many short clips from a trip with consistent framing, transitions, a background soundtrack, and the occasional clip where you want to keep (or `solo`) the original audio.
+
+Doing this by hand in a GUI timeline editor is tedious and hard to reproduce when you later tweak a caption, swap a song, or add new photos. `clipotle` lets you describe the whole montage in a single, versionable `clipotle.yaml` file (or let an AI agent build it with you via [skills/clipotle/SKILL.md](skills/clipotle/SKILL.md)), preview timing in seconds, and re-render cleanly with segment caching.
 
 ## Quick Start
 
@@ -223,6 +235,25 @@ Cold-render benchmarks (`--no-cache`) measured on a **MacBook Pro M1 Pro (16 GB 
 - On Apple Silicon, `encoder: auto` selects `h264_videotoolbox`, which ran **more than 2x faster** with roughly **8x less user CPU time** than `libx264/medium` on the 25-clip benchmark (at ~20-40% larger file size).
 - Stage 2 keeps memory usage strictly **O(1)** regardless of clip count via isolated 2-input `xfade` slices followed by `concat -c copy`.
 - Subsequent renders reuse Stage 1 segments cached in `.clipotle-cache/`, so tweaking transitions, soundtrack settings, or a single clip skips re-rendering unchanged segments.
+
+## Prerequisites
+
+- [FFmpeg](https://ffmpeg.org/) (`ffmpeg` and `ffprobe`): **5.0+** minimum, **6.0+** or **7.x** recommended. **7.0+** is required for reliable native decoding of [HEIC/HEIF](https://en.wikipedia.org/wiki/High_Efficiency_Image_File_Format) photos (the High Efficiency Image Format used by default on modern iPhones for `.heic` / `.heif` captures).
+- Required FFmpeg compiled-in features: `drawtext` (`libfreetype` + `libfontconfig`), an H.264 encoder (`libx264` and/or `h264_videotoolbox` on macOS), and standard filters (`xfade`, `acrossfade`, `zoompan`, `gblur`, `sidechaincompress`, `apad`).
+- Optional: `fontconfig` (`fc-match`) so `clipotle doctor` can verify font family names before rendering.
+- Rust toolchain (`rustc` / `cargo`): only required if you build from source instead of downloading a prebuilt binary.
+
+If you already have `ffmpeg` installed, run `clipotle doctor` first (even before creating a `clipotle.yaml`) to see right away whether your existing setup has the required version, `drawtext` / `xfade` filters, and H.264 encoders before touching or reinstalling FFmpeg:
+
+```bash
+cargo run doctor
+```
+
+Install FFmpeg if `doctor` reports missing tools or features:
+
+- **macOS ([Homebrew](https://brew.sh/)):** `brew install ffmpeg-full` and add `$(brew --prefix ffmpeg-full)/bin` to `PATH` (Homebrew's core `ffmpeg` formula omits `drawtext`, whereas the keg-only `ffmpeg-full` includes `libx264`, `h264_videotoolbox`, `drawtext`, `fontconfig`, and HEIC support)
+- **Linux (Debian/Ubuntu):** `sudo apt install ffmpeg fontconfig` (older LTS releases ship FFmpeg 4.x and need a newer package or static build)
+- **Windows:** `winget install Gyan.FFmpeg` (full build with `libx264` and `drawtext`)
 
 ## Using with AI Agents
 

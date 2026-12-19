@@ -64,4 +64,4 @@
 - [x] Write `docs/adr/0005-distribution-strategy.md`
 - [x] Extend `.github/workflows/ci.yml` to build and upload Linux (`x86_64-unknown-linux-gnu`) and macOS (`aarch64-apple-darwin`) release archives with SHA256 checksums on new GitHub Releases
 - [x] Document prebuilt binary installation in `README.md`
-- [ ] Phase 2: Create `claudioc/homebrew-tap` formula pointing at GitHub Release archives and declaring `ffmpeg-full` on macOS
+- [x] Phase 2: Create `claudioc/homebrew-tap` formula pointing at GitHub Release archives and declaring `ffmpeg-full` on macOS
